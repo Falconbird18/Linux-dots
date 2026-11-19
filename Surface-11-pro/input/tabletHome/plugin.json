@@ -1,0 +1,12 @@
+{
+    "id": "tabletHome",
+    "name": "Tablet Home",
+    "description": "A tablet desktop with an editable app grid and pinned app bar.",
+    "version": "1.5.1",
+    "author": "Linux-dots",
+    "type": "daemon",
+    "component": "./TabletHome.qml",
+    "icon": "apps",
+    "requires_dms": ">=2.1.0",
+    "permissions": ["settings_read", "settings_write"]
+}

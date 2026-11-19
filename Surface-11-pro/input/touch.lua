@@ -21,5 +21,5 @@ hl.on("hyprland.start", function()
 end)
 
 hl.on("config.reloaded", function()
-    hl.exec_cmd("systemctl --user restart surface11-touch.service")
+    hl.exec_cmd([[sh -c 'touch "$XDG_RUNTIME_DIR/surface11-cursor-$HYPRLAND_INSTANCE_SIGNATURE"']])
 end)

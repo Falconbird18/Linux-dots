@@ -13,7 +13,7 @@ Usage: bash install-surface11.sh [install|status|cameras|camera-policy|quality|c
   camera-policy Repair duplicate IPU7 camera listings without rebuilding.
   bluetooth     Install/repair Intel PCIe Bluetooth and enable BlueZ at boot.
   rotation      Install/repair smooth Hyprland auto-rotation independently.
-  touch         Install/repair tablet keyboard and touchscreen navigation.
+  touch         Install/repair tablet keyboard, touchscreen navigation and Dux Tablet Home.
   camera-quality [natural|balanced|detail]
                 Update only image processing, with live checks and rollback.
   quality       Measure exposure stability/clipping on both shared app routes.
@@ -52,6 +52,14 @@ for helper in \
   input/touch-effects.qml \
   input/setup-touch.sh \
   input/surface11-touch.py \
+  input/keyboard/build.sh \
+  input/keyboard/keyboard.c \
+  input/keyboard/Keyboard.qml \
+  input/keyboard/input-method-unstable-v2.xml \
+  input/keyboard/virtual-keyboard-unstable-v1.xml \
+  input/tabletHome/plugin.json \
+  input/tabletHome/TabletHome.qml \
+  input/tabletHome/HomeButton.qml \
   input/touch.lua \
   input/setup-autorotation.sh \
   input/81-surface11-accelerometer.rules \

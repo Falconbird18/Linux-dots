@@ -56,6 +56,28 @@ class Gestures(unittest.TestCase):
         self.event('down', 2, now=0.5)
         self.assertEqual(self.move(0.35, now=0.8), [None]*3)
 
+    def test_vertical_swipes_distinguish_bottom_edge_and_interior(self):
+        for start, end, action in ((0.99, 0.60, 'bottom'), (0.83, 0.50, 'launcher'),
+                                   (0.50, 0.21, 'launcher'), (0.07, 0.40, 'settings-top'),
+                                   (0.43, 0.72, 'settings')):
+            with self.subTest(action=action):
+                self.event('down', 0, y=start)
+                self.assertIsNone(self.event('move', 0, y=end, now=0.3))
+                self.assertEqual(self.event('up', 0, now=0.4), action)
+
+    def test_taps_slow_diagonal_multitouch_and_cancel_do_not_open_panels(self):
+        self.event('down', 0)
+        self.assertIsNone(self.event('up', 0))
+        for x, y, release, now in ((0.8, 0.2, 'up', 0.4), (0.5, 0.2, 'up', 0.9),
+                                   (0.5, 0.2, 'cancel', 0.4)):
+            self.event('down', 0)
+            self.event('move', 0, x=x, y=y)
+            self.assertIsNone(self.event(release, 0, now=now))
+        self.fingers(2)
+        self.event('up', 1)
+        self.event('move', 0, y=0.2)
+        self.assertIsNone(self.event('up', 0))
+
 
 if __name__ == '__main__':
     unittest.main()

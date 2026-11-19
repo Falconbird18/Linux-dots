@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tablet-only touch rings and non-consuming three-finger workspace swipes."""
+"""Tablet touch feedback and non-consuming gesture recognition."""
 import json
 import os
 from pathlib import Path
@@ -16,6 +16,7 @@ class Swipe:
         self.origins = {}
         self.started = 0
         self.blocked = False
+        self.single_origin = None
 
     def event(self, event, now):
         kind, key = event['kind'], event['id']
@@ -23,6 +24,9 @@ class Swipe:
             if not self.points:
                 self.started = now
                 self.blocked = False
+                self.single_origin = (event['x'], event['y'])
+            else:
+                self.single_origin = None
             self.points[key] = (event['x'], event['y'])
             if len(self.points) == 3:
                 self.origins = self.points.copy()
@@ -30,11 +34,20 @@ class Swipe:
             elif len(self.points) > 3:
                 self.blocked = True
         elif kind in ('up', 'cancel'):
-            self.points.pop(key, None)
+            last = self.points.pop(key, None)
             if self.origins:
                 self.blocked = True
             if not self.points:
                 self.origins.clear()
+                start, self.single_origin = self.single_origin, None
+                if kind == 'up' and start and last and now - self.started <= 0.55:
+                    dx, dy = last[0] - start[0], last[1] - start[1]
+                    if abs(dy) >= 0.16 and abs(dy) >= 2 * abs(dx):
+                        if dy > 0:
+                            return 'settings-top' if start[1] <= 0.18 else 'settings'
+                        if start[1] >= 0.96:
+                            return 'bottom'
+                        return 'launcher'
         elif kind == 'move' and key in self.points:
             self.points[key] = (event['x'], event['y'])
             if len(self.points) == 3 and not self.blocked and self.origins:
@@ -64,13 +77,20 @@ def main():
             event = json.loads(receiver.recv(4096))
             print(json.dumps(event), flush=True)
             direction = swipe.event(event, time.monotonic())
-            if direction:
+            if direction in ('+1', '-1'):
                 # Plugin suppresses events while the secure session lock is active.
                 result = subprocess.run(['hyprctl', 'eval',
                                          'hl.dispatch(hl.dsp.focus({workspace="' + direction + '"}))'],
                                         text=True, capture_output=True, timeout=3)
                 if result.returncode or result.stdout.strip() != 'ok':
                     print('Workspace swipe failed', file=sys.stderr, flush=True)
+            elif direction:
+                try:
+                    subprocess.run(['dms', 'ipc', 'call', 'tablet-home', 'gesture', direction],
+                                   capture_output=True, timeout=2)
+                except (OSError, subprocess.TimeoutExpired):
+                    # Dux may be restarting or the tablet plugin may be disabled.
+                    pass
     finally:
         receiver.close()
         path.unlink(missing_ok=True)

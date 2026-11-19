@@ -12,9 +12,82 @@ Run commands from this folder as your desktop user; privileged steps request sud
 | Measure cameras | `bash install-surface11.sh quality` | Capture both public feeds; no settings changed |
 | Adjust camera processing | `bash install-surface11.sh camera-quality natural` | Small, checked update with automatic rollback |
 | Restore previous camera processing | `bash install-surface11.sh camera-quality balanced` | Original luminance and color filtering |
-| Repair tablet input | `bash install-surface11.sh touch` | Keyboard, gestures and touch feedback |
+| Set up tablet mode | `bash install-surface11.sh touch` | Keyboard, gestures, touch feedback and the Dux Tablet Home plugin |
 | Repair rotation | `bash install-surface11.sh rotation` | SensorProxy and Hyprland rotation |
 | Repair Bluetooth | `bash install-surface11.sh bluetooth` | BlueZ and controller setup |
+
+### Tablet Home
+
+After running the touch setup, enable **Tablet Home** in Dux Settings → Plugins
+(Dux 2.1 or later). If the new plugin does not appear, restart Dux. After
+updating an already enabled copy, reload it with
+`dms ipc call plugins reload tabletHome`.
+
+Fold back or detach the Surface cover to see the app grid over your desktop
+wallpaper. Tablet Home hides the regular Dux bars, dock, and desktop widgets
+while the tablet layout is active and restores them when you return to laptop
+mode. The first page has a clock with a map shortcut for Dux's configured
+weather location, local weather from Dux, a wallpaper photo
+card, and a media card that shows battery status when there is no active track.
+The cards reflow into two columns in portrait. Apps open above the grid.
+Swipe sideways to change pages.
+
+- Tap **Edit home → App library** to search installed apps and add one to the grid.
+- Touch and hold an app, then drag it to reposition it. Nearby apps slide to
+  make room. Hold it near a side edge to move across home pages. Dragging
+  from the normal home screen returns to launch mode as soon as you let go.
+- Drag an app onto the bottom bar to pin it. The bar holds six apps. Drag a
+  pinned app within the bar to reorder it or onto the grid to unpin it.
+- Use **Edit home** to make several changes and **Done** to return to launch
+  mode. Tap a pinned icon in edit mode to select it, then tap **Unpin**.
+- **Remove** takes the selected app off the grid. Tap **Done** to leave edit mode.
+  Dux saves changes as you make them.
+
+An external keyboard can be used with the tablet layout. The desktop on-screen
+keyboard still follows physical keyboard availability. The Dux-themed Qt Quick
+keyboard appears in apps that support Wayland text input. It offers offline
+English completions from the installed Hunspell dictionary and suppresses
+suggestions in password and sensitive fields. Squeekboard is the automatic
+fallback if the new keyboard cannot start. The Dux lock screen uses its own
+keyboard. To opt out of the new desktop keyboard, set
+`Environment=SURFACE11_KEYBOARD=squeekboard` in a user service override for
+`surface11-touch.service`.
+
+The transparent tablet status strip shows the time on the left. Tap the
+Wi-Fi, Bluetooth, and volume indicators on the right to open Quick Settings.
+The strip hides when a window is open. The swipe-down gesture can still open
+Quick Settings. The app library opens to square category folders, with pinned
+apps first. Tap an icon to launch it or tap the folder to browse the rest.
+Search covers every folder.
+
+The touch setup turns off Dux's Hyprland Matugen export to avoid a full
+compositor config reload on every wallpaper change. The shell and its keyboard
+still follow the wallpaper palette. Hyprland keeps its last exported border
+colors. Regular config reloads reapply cursor policy without cycling the touch
+service.
+
+The suggested layout starts with Zen, Sonora, Files and Calendar, followed by
+installed utilities. Zen and Sonora lead the pinned bar. To apply the preset
+to a customized layout, run `dms ipc call tablet-home applyPreset`. Extra
+home-screen apps move to later pages and existing pins fill the remaining slots.
+
+| Gesture | Action |
+| --- | --- |
+| Swipe up on the desktop, starting above the bottom edge | Open the searchable app drawer |
+| Swipe down on the desktop or from near the top of an app | Open Dux Quick Settings |
+| Swipe up from the very bottom while in an app | Hide the current window |
+| Swipe up from the very bottom on the desktop | Open Exposé |
+| Swipe a window card up | Close that window |
+| Tap the bottom handle | Switch or create a workspace |
+
+Exposé shows a grid of windows over the wallpaper. Tap a card to return to its
+window. The workspace picker uses the same layout with window previews grouped
+by workspace. Hidden windows use a Hyprland special
+workspace and are moved back when tablet mode ends. Gestures use the Surface
+touch observer from the touch setup. The three-finger horizontal swipe still
+switches to the neighboring workspace directly.
+
+### Camera processing
 
 A working camera does **not** need a kernel rebuild or the full camera installer
 to adjust image processing. `camera-quality` keeps the kernel, drivers, IPA,

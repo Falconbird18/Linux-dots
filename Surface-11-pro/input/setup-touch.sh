@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 [[ $EUID -ne 0 ]] || { echo 'Run as the desktop user.' >&2; exit 1; }
 case ${1:-install} in
-  install) sudo pacman -S --needed squeekboard python quickshell base-devel pkgconf ;;
+  install) sudo pacman -S --needed squeekboard python quickshell base-devel pkgconf wayland libxkbcommon hunspell-en_us ;;
   --configure-only) ;; # Prepare configuration when package installation is unavailable.
   status) systemctl --user --no-pager status surface11-touch.service; exit ;;
   *) echo 'Usage: setup-touch.sh [install|status|--configure-only]' >&2; exit 2 ;;
@@ -20,8 +20,13 @@ config="$config_home/hypr/hyprland.lua"
 install -Dm644 "$SCRIPT_DIR/surface11-touch.py" "$HOME/.local/lib/surface11/touch.py"
 install -Dm644 "$SCRIPT_DIR/touch-effects.py" "$HOME/.local/lib/surface11/touch-effects.py"
 install -Dm644 "$SCRIPT_DIR/touch-effects.qml" "$HOME/.local/lib/surface11/touch-effects.qml"
+install -Dm644 "$SCRIPT_DIR/keyboard/Keyboard.qml" "$HOME/.local/lib/surface11/keyboard/Keyboard.qml"
+bash "$SCRIPT_DIR/keyboard/build.sh" "$HOME/.local/lib/surface11/keyboard/keyboard"
 bash "$SCRIPT_DIR/build-touch-observer.sh" "$HOME/.local/lib/surface11/touch-observer.so"
 install -Dm644 "$SCRIPT_DIR/touch.lua" "$config_home/hypr/surface11-touch.lua"
+for file in plugin.json TabletHome.qml HomeButton.qml; do
+    install -Dm644 "$SCRIPT_DIR/tabletHome/$file" "$config_home/dms/plugins/tabletHome/$file"
+done
 python3 - "$config" <<'PY'
 from pathlib import Path
 import sys
@@ -69,8 +74,15 @@ systemctl --user daemon-reload
 systemctl --user enable surface11-touch.service
 if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
     systemctl --user import-environment HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY XDG_RUNTIME_DIR
-    hyprctl reload
     systemctl --user restart surface11-touch.service
+    hyprctl reload
+    # Keep wallpaper palette generation, but avoid rewriting a watched Hyprland module.
+    if command -v dms >/dev/null; then
+        result=$(dms ipc call settings set matugenTemplateHyprland false 2>/dev/null) || result=
+        if [[ $result != SETTINGS_SET_SUCCESS ]]; then
+            echo 'To avoid wallpaper config reloads, disable the Hyprland template in Dux Settings > Color & Themes.'
+        fi
+    fi
 fi
 if ! command -v squeekboard >/dev/null; then
     echo 'Configuration prepared; install squeekboard, then rerun this script without --configure-only.' >&2
@@ -78,3 +90,4 @@ if ! command -v squeekboard >/dev/null; then
 fi
 echo 'Touch setup installed. Detach the keyboard and tap a Wayland text field.'
 echo 'Dux lock screen: tap the keyboard button beside the password field.'
+echo 'Tablet Home: enable it once in Dux Settings > Plugins. The app grid appears on your desktop in tablet mode.'

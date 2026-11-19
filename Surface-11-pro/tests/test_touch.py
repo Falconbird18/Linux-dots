@@ -27,31 +27,49 @@ class KeyboardDetection(unittest.TestCase):
     def test_detached_and_hotkey_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertTrue(touch.needs_keyboard(root))
+            self.assertEqual(touch.input_modes(root), (True, True))
             self.device(root, 0, [114, 115, 116], 'gpio-keys')
-            self.assertTrue(touch.needs_keyboard(root))
+            self.assertEqual(touch.input_modes(root), (True, True))
 
     def test_real_typing_keyboard(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.device(root, 0, [16, 28, 30, 44, 57, 116])
-            self.assertFalse(touch.needs_keyboard(root))
+            self.assertEqual(touch.input_modes(root), (True, False))
 
     def test_folded_cover_and_external_keyboard(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.device(root, 0, [16, 28, 30, 44, 57], 'Microsoft Surface Keyboard')
             with patch.object(touch, 'tablet_switch', return_value=True):
-                self.assertTrue(touch.needs_keyboard(root))
+                self.assertEqual(touch.input_modes(root), (True, True))
                 self.device(root, 1, [16, 28, 30, 44, 57], 'USB keyboard')
-                self.assertFalse(touch.needs_keyboard(root))
+                self.assertEqual(touch.input_modes(root), (True, False))
+
+    def test_attached_cover_keeps_laptop_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.device(root, 0, [16, 28, 30, 44, 57], 'Microsoft Surface Keyboard')
+            with patch.object(touch, 'tablet_switch', return_value=False):
+                self.assertEqual(touch.input_modes(root), (False, False))
 
     def test_virtual_keyd_does_not_count(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.device(root / 'virtual', 0, [16, 28, 30, 44, 57])
             (root / 'event0').symlink_to(root / 'virtual/event0')
-            self.assertTrue(touch.needs_keyboard(root))
+            self.assertEqual(touch.input_modes(root), (True, True))
+
+
+class TabletModeFile(unittest.TestCase):
+    def test_replaces_state_and_clears_on_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'tablet'
+            touch.write_tablet_mode(path, True)
+            self.assertEqual(path.read_text(), '1\n')
+            touch.write_tablet_mode(path, False)
+            self.assertEqual(path.read_text(), '0\n')
+            self.assertEqual(list(path.parent.iterdir()), [path])
 
 
 class DockMode(unittest.TestCase):
@@ -78,10 +96,31 @@ class CursorMode(unittest.TestCase):
 
 
 class KeyboardStartup(unittest.TestCase):
+    def test_native_keyboard_exit_falls_back_to_squeekboard(self):
+        effects, native, fallback = MagicMock(), MagicMock(), MagicMock()
+        effects.poll.return_value = fallback.poll.return_value = None
+        native.poll.return_value = 1
+        with patch.object(touch, 'write_tablet_mode'), \
+             patch.object(touch, 'input_modes', return_value=(True, True)), \
+             patch.object(touch, 'set_dock_autohide', return_value=True), \
+             patch.object(touch, 'set_cursor_mode', return_value=True), \
+             patch.object(touch.Path, 'is_file', return_value=True), \
+             patch.dict(touch.os.environ, {'SURFACE11_KEYBOARD': 'dux'}), \
+             patch.object(touch.shutil, 'which', return_value='/usr/bin/squeekboard'), \
+             patch.object(touch.subprocess, 'Popen', side_effect=[effects, native, fallback]) as start, \
+             patch.object(touch.subprocess, 'run'), \
+             patch.object(touch.time, 'sleep', side_effect=[None, KeyboardInterrupt]):
+            with self.assertRaises(KeyboardInterrupt):
+                touch.main()
+        self.assertTrue(start.call_args_list[1].args[0][-1].endswith('/keyboard/Keyboard.qml'))
+        self.assertEqual(start.call_args_list[2].args[0], ['squeekboard'])
+        fallback.terminate.assert_called_once()
+
     def test_focus_controls_keyboard_and_cursor_tracks_mode(self):
         keyboard, effects = MagicMock(), MagicMock()
         keyboard.poll.return_value = effects.poll.return_value = None
-        with patch.object(touch, 'needs_keyboard', side_effect=[True, True, False]), \
+        with patch.object(touch, 'write_tablet_mode'), \
+             patch.object(touch, 'input_modes', side_effect=[(True, True), (True, True), (False, False)]), \
              patch.object(touch, 'set_dock_autohide', return_value=True), \
              patch.object(touch, 'set_cursor_mode', return_value=True) as cursor, \
              patch.object(touch.shutil, 'which', return_value='/usr/bin/squeekboard'), \
@@ -99,7 +138,8 @@ class KeyboardStartup(unittest.TestCase):
         effects.terminate.assert_called_once()
 
     def test_desktop_never_starts_keyboard_or_feedback(self):
-        with patch.object(touch, 'needs_keyboard', return_value=False), \
+        with patch.object(touch, 'write_tablet_mode'), \
+             patch.object(touch, 'input_modes', return_value=(False, False)), \
              patch.object(touch, 'set_dock_autohide', return_value=True), \
              patch.object(touch, 'set_cursor_mode', return_value=True), \
              patch.object(touch.shutil, 'which', return_value='/usr/bin/squeekboard'), \
