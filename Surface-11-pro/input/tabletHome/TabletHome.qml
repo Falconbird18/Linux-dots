@@ -835,7 +835,10 @@ Item {
         WlrLayershell.layer: WlrLayer.Bottom
         WlrLayershell.namespace: "surface11-tablet-home"
         WlrLayershell.keyboardFocus: root.library ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
-        mask: Region { item: layout }
+        mask: Region {
+            item: layout
+            Region { item: pages.visible ? pages : null }
+        }
 
         ColumnLayout {
             id: layout
@@ -1080,9 +1083,13 @@ Item {
 
             SwipeView {
                 id: pages
+                readonly property real sideInset: Math.max(0, (desktop.width - layout.width) / 2)
 
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.leftMargin: -sideInset
+                Layout.rightMargin: -sideInset
+                spacing: 72
                 visible: !root.library
                 interactive: root.dragSource === ""
                 clip: true
@@ -1117,7 +1124,7 @@ Item {
 
                                 anchors { horizontalCenter: parent.horizontalCenter; top: parent.top }
                                 columns: !layout.portrait && width >= 780 ? 6 : width >= 420 ? 4 : 3
-                                width: parent.width
+                                width: layout.width
                                 height: Math.min(parent.height, Math.ceil(root.pageSize / columns) * 168)
 
                                 Repeater {
@@ -1703,12 +1710,6 @@ Item {
                     easing.type: Easing.InQuad
                 }
                 NumberAnimation {
-                    target: sheetOffset; property: "x"
-                    to: root.panel === "overview" ? -tabletPanel.width * 0.22 : 0
-                    duration: root.panel === "overview" ? 260 : 145
-                    easing.type: Easing.InCubic
-                }
-                NumberAnimation {
                     target: sheetOffset; property: "y"; to: root.panel === "overview" ? 0 : 14; duration: 145
                     easing.type: Easing.InQuad
                 }
@@ -1861,8 +1862,9 @@ Item {
                 readonly property int columns: portrait ? 2 : panelContent.width >= 860 ? 3 : 2
                 readonly property int rows: portrait && height >= 760 ? 3 : 2
                 readonly property real sideInset: workspaceMode ? 0 : Math.max(0, (tabletPanel.width - panelContent.width) / 2)
-                readonly property real transitionProgress: workspaceMode ? 0 : tabletPanel.flightPhase
-                    ? 1 - tabletPanel.overviewOpacity
+                readonly property real transitionProgress: workspaceMode ? 0
+                    : tabletPanel.flightPhase === "overview" ? 1 - tabletPanel.overviewOpacity
+                    : tabletPanel.flightPhase ? 0
                     : Math.min(1, Math.abs(sheetOffset.x) / Math.max(1, tabletPanel.width * 0.22))
                 readonly property real transitionGap: 72 * transitionProgress
 
@@ -1893,9 +1895,6 @@ Item {
                     }
                 }
                 snapMode: workspaceMode ? GridView.SnapOneRow : GridView.NoSnap
-                removeDisplaced: Transition {
-                    NumberAnimation { properties: "x,y"; duration: 245; easing.type: Easing.OutCubic }
-                }
 
                 delegate: Item {
                     id: card
@@ -1926,6 +1925,7 @@ Item {
                     function close() {
                         if (workspaceMode || closing || !modelData)
                             return;
+                        taskGrid.cancelFlick();
                         closing = true;
                         flyAway.start();
                     }
