@@ -5,6 +5,9 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source_dir=${1:?Usage: apply-kernel-patches.sh KERNEL_SOURCE}
 cd "$source_dir"
 [[ -f Makefile && -d drivers/media/i2c ]] || { echo 'Not a kernel source tree' >&2; exit 1; }
+# A source tarball can be unpacked inside the dotfiles checkout.
+# Keep git apply from treating its paths as relative to that outer repository.
+export GIT_CEILING_DIRECTORIES="$(dirname -- "$(pwd -P)")"
 while IFS= read -r name; do
   [[ -n $name && $name != \#* ]] || continue
   [[ $name != */* && -s $SCRIPT_DIR/../patches/$name ]] || exit 1

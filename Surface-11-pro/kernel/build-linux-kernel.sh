@@ -71,8 +71,9 @@ make olddefconfig
 grep -q '^CONFIG_BT_INTEL_PCIE=m$' .config || fail 'Intel PCIe Bluetooth driver was not enabled.'
 
 if ! grep -q '^CONFIG_VIDEO_IMX681=m$' .config ||
-   ! grep -q '^CONFIG_VIDEO_OV13858=m$' .config; then
-    echo "[-] Both IMX681 and OV13858 must be enabled as modules."
+   ! grep -q '^CONFIG_VIDEO_OV13858=m$' .config ||
+   ! grep -q '^CONFIG_VIDEO_VD55G0=m$' .config; then
+    echo "[-] IMX681, OV13858 and VD55G0 must be enabled as modules."
     echo "    Check the driver's Kconfig dependencies and kernel configuration."
     exit 1
 fi

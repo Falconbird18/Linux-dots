@@ -4,3 +4,4 @@ ov13858-power.patch
 ipu-bridge.patch
 imx681.patch
 ov13858-gain.patch
+vd55g0-ir.patch
