@@ -58,11 +58,36 @@ class Gestures(unittest.TestCase):
 
     def test_vertical_swipes_distinguish_bottom_edge_and_interior(self):
         for start, end, action in ((0.99, 0.60, 'bottom'), (0.83, 0.50, 'launcher'),
-                                   (0.50, 0.21, 'launcher'), (0.07, 0.40, 'settings-top'),
+                                   (0.50, 0.21, 'launcher'), (0.07, 0.40, 'notifications-top'),
                                    (0.43, 0.72, 'settings')):
             with self.subTest(action=action):
                 self.event('down', 0, y=start)
                 self.assertIsNone(self.event('move', 0, y=end, now=0.3))
+                self.assertEqual(self.event('up', 0, now=0.4), action)
+
+    def test_bottom_swipe_distinguishes_short_and_slow_gestures(self):
+        for end_y, duration, action in (
+            (0.90, 0.2, 'bottom'),
+            (0.90, 0.7, 'bottom-overview'),
+            (0.60, 0.9, 'bottom-overview'),
+            (0.97, 0.7, None),
+        ):
+            with self.subTest(end_y=end_y, duration=duration):
+                self.event('down', 0, y=0.99, now=0)
+                self.assertIsNone(self.event('move', 0, y=end_y, now=duration * 0.9))
+                self.assertEqual(self.event('up', 0, now=duration), action)
+
+    def test_top_right_opens_settings_and_bottom_edge_switches_workspaces(self):
+        for x, y, end_x, end_y, action in (
+            (0.86, 0.04, 0.85, 0.30, 'settings-top'),
+            (0.5, 0.04, 0.51, 0.30, 'notifications-top'),
+            (0.65, 0.97, 0.31, 0.95, 'workspace-next'),
+            (0.35, 0.97, 0.69, 0.95, 'workspace-previous'),
+            (0.65, 0.90, 0.31, 0.88, None),
+        ):
+            with self.subTest(action=action):
+                self.event('down', 0, x=x, y=y)
+                self.event('move', 0, x=end_x, y=end_y, now=0.3)
                 self.assertEqual(self.event('up', 0, now=0.4), action)
 
     def test_taps_slow_diagonal_multitouch_and_cancel_do_not_open_panels(self):

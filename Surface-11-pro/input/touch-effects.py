@@ -40,13 +40,20 @@ class Swipe:
             if not self.points:
                 self.origins.clear()
                 start, self.single_origin = self.single_origin, None
-                if kind == 'up' and start and last and now - self.started <= 0.55:
+                if kind == 'up' and start and last:
                     dx, dy = last[0] - start[0], last[1] - start[1]
+                    duration = now - self.started
+                    if start[1] >= 0.96 and -dy >= 0.07 and -dy >= 2 * abs(dx):
+                        return 'bottom-overview' if duration >= 0.45 else 'bottom'
+                    if duration > 0.55:
+                        return None
+                    if start[1] >= 0.94 and abs(dx) >= 0.11 and abs(dx) >= 2 * abs(dy):
+                        return 'workspace-next' if dx < 0 else 'workspace-previous'
                     if abs(dy) >= 0.16 and abs(dy) >= 2 * abs(dx):
                         if dy > 0:
-                            return 'settings-top' if start[1] <= 0.18 else 'settings'
-                        if start[1] >= 0.96:
-                            return 'bottom'
+                            if start[1] <= 0.12:
+                                return 'settings-top' if start[0] >= 0.76 else 'notifications-top'
+                            return 'settings'
                         return 'launcher'
         elif kind == 'move' and key in self.points:
             self.points[key] = (event['x'], event['y'])

@@ -40,7 +40,7 @@ Swipe sideways to change pages.
   pinned app within the bar to reorder it or onto the grid to unpin it.
 - Use **Edit home** to make several changes and **Done** to return to launch
   mode. Tap a pinned icon in edit mode to select it, then tap **Unpin**.
-- **Remove** takes the selected app off the grid. Tap **Done** to leave edit mode.
+- Tap the **×** on a wiggling app to remove its shortcut from the grid. Tap **Done** to leave edit mode.
   Dux saves changes as you make them.
 
 An external keyboard can be used with the tablet layout. The desktop on-screen
@@ -74,15 +74,18 @@ home-screen apps move to later pages and existing pins fill the remaining slots.
 | Gesture | Action |
 | --- | --- |
 | Swipe up on the desktop, starting above the bottom edge | Open the searchable app drawer |
-| Swipe down on the desktop or from near the top of an app | Open Dux Quick Settings |
-| Swipe up from the very bottom while in an app | Hide the current window |
+| Pull down from the top center | Open Notifications |
+| Pull down from the top right | Open Dux Quick Settings |
+| Swipe up briefly from the very bottom while in an app | Minimize the current window |
+| Swipe up slowly from the very bottom while in an app | Shrink the window into its card in Exposé |
 | Swipe up from the very bottom on the desktop | Open Exposé |
 | Swipe a window card up | Close that window |
-| Tap the bottom handle | Switch or create a workspace |
+| Tap the bottom handle | Browse workspace previews or create a workspace |
+| Swipe sideways along the bottom edge | Switch to the neighboring workspace |
 
 Exposé shows a grid of windows over the wallpaper. Tap a card to return to its
-window. The workspace picker uses the same layout with window previews grouped
-by workspace. Hidden windows use a Hyprland special
+window. The workspace picker shows one large preview at a time. Swipe to
+browse and tap a preview to switch. Hidden windows use a Hyprland special
 workspace and are moved back when tablet mode ends. Gestures use the Surface
 touch observer from the touch setup. The three-finger horizontal swipe still
 switches to the neighboring workspace directly.
