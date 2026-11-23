@@ -1445,8 +1445,10 @@ Item {
         property real settleProgress: 0
         property real settleFromOpacity: 0
         property real settleFromBlur: 0
+        property real minimizeCoverOpacity: 1
         readonly property real backdropBlur: flightPhase === "drag" ? Math.min(1, dragProgress * 1.65)
-            : flightPhase === "overview" ? settleFromBlur + (1 - settleFromBlur) * settleProgress
+            : flightPhase === "overview" || flightPhase === "minimize"
+                ? settleFromBlur + (1 - settleFromBlur) * settleProgress
             : flightPhase === "open" ? 1 - settleProgress
             : flightPhase ? settleFromBlur * (1 - settleProgress) : 1
 
@@ -1559,6 +1561,8 @@ Item {
             overviewMotion.stop();
             openDeadline.stop();
             minimizeHandoff.stop();
+            minimizeCoverFade.stop();
+            minimizeCoverOpacity = 1;
             root.overviewWindow = null;
             overviewCard = null;
             companionWindow = null;
@@ -1629,22 +1633,28 @@ Item {
         }
 
         Item {
+            id: taskBackdrop
             anchors.fill: parent
             visible: tabletPanel.taskMode
-            opacity: tabletPanel.flightPhase === "open" || minimizeHandoff.running ? 1
-                : tabletPanel.flightPhase ? (tabletPanel.flightReady
-                    && (tabletPanel.dragProgress > 0 || tabletPanel.flightPhase !== "drag") ? 1 : 0)
+            property real wallpaperOpacity: taskWallpaper.status === Image.Ready ? 1 : 0
+            property real captureReveal: tabletPanel.flightReady ? 1 : 0
+            opacity: tabletPanel.flightPhase === "minimize" ? tabletPanel.backdropBlur * tabletPanel.minimizeCoverOpacity
+                : tabletPanel.flightPhase === "open" ? tabletPanel.backdropBlur
+                : tabletPanel.flightPhase ? tabletPanel.backdropBlur * captureReveal
                 : root.panel === "overview" ? panelContent.sheetOpacity : 1
 
-            Rectangle {
-                anchors.fill: parent
-                color: Theme.primaryContainer
+            Behavior on wallpaperOpacity {
+                NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
+            }
+
+            Behavior on captureReveal {
+                NumberAnimation { duration: 105; easing.type: Easing.OutCubic }
             }
 
             Image {
                 id: taskWallpaper
                 anchors.fill: parent
-                visible: tabletPanel.flightPhase !== ""
+                visible: false
                 source: root.wallpaper ? Paths.toFileUrl(root.wallpaper) : ""
                 sourceSize.width: 1000
                 fillMode: Image.PreserveAspectCrop
@@ -1658,14 +1668,13 @@ Item {
                 blur: 0.64
                 blurMax: 42
                 autoPaddingEnabled: false
-                visible: taskWallpaper.status === Image.Ready
-                opacity: tabletPanel.backdropBlur
+                opacity: taskBackdrop.wallpaperOpacity
             }
 
             Rectangle {
                 anchors.fill: parent
                 color: "#24ffffff"
-                opacity: tabletPanel.backdropBlur
+                opacity: taskBackdrop.wallpaperOpacity
             }
         }
 
@@ -2152,18 +2161,13 @@ Item {
                         const destination = tabletPanel.flightPhase === "overview" ? companionDestination : bounds;
                         return tabletPanel.mixRect(tabletPanel.companionStart, destination, tabletPanel.settleProgress);
                     }
-                    const front = tabletPanel.centeredBounds(origin, tabletPanel.dragProgress);
-                    const scale = 0.9;
-                    const width = front.width * scale;
-                    const height = front.height * scale;
-                    const offset = tabletPanel.width * 0.38 * tabletPanel.dragProgress;
-                    return Qt.rect(front.x + (front.width - width) / 2 - offset,
-                                   front.y + (front.height - height) / 2 + offset * 0.12,
-                                   width, height);
+                    const front = bounds;
+                    const gap = Math.min(32, Math.max(18, tabletPanel.width * 0.02));
+                    return Qt.rect(front.x - gap - front.width, front.y, front.width, front.height);
                 }
                 readonly property real companionOpacity: {
                     if (tabletPanel.flightPhase === "drag")
-                        return Math.min(1, Math.max(0, (tabletPanel.dragProgress - 0.18) / 0.45));
+                        return 1;
                     const target = tabletPanel.flightPhase === "overview" && tabletPanel.companionCard ? 1 : 0;
                     return tabletPanel.companionStartOpacity + (target - tabletPanel.companionStartOpacity)
                         * tabletPanel.settleProgress;
@@ -2174,12 +2178,16 @@ Item {
                     active: !!tabletPanel.companionWindow
                     sourceComponent: WindowThumbnail {
                         window: tabletPanel.companionWindow
-                        opacity: !flight.hasContent || !hasContent ? 0.001 : Math.max(0.001, flight.companionOpacity)
+                        property real captureOpacity: flight.hasContent && hasContent ? 1 : 0
+                        opacity: Math.max(0.001, captureOpacity * flight.companionOpacity)
+                        Behavior on captureOpacity {
+                            NumberAnimation { duration: 100; easing.type: Easing.OutCubic }
+                        }
                         x: flight.companionBounds.x
                         y: flight.companionBounds.y
                         width: flight.companionBounds.width
                         height: flight.companionBounds.height
-                        radius: 18 * flight.companionOpacity
+                        radius: 18 * (tabletPanel.dragProgress + (1 - tabletPanel.dragProgress) * tabletPanel.settleProgress)
                     }
                 }
 
@@ -2212,7 +2220,16 @@ Item {
         Timer {
             id: minimizeHandoff
             interval: 350
-            onTriggered: root.dismissPanel()
+            onTriggered: minimizeCoverFade.start()
+        }
+
+        NumberAnimation {
+            id: minimizeCoverFade
+            target: tabletPanel
+            property: "minimizeCoverOpacity"
+            from: 1; to: 0; duration: 135
+            easing.type: Easing.OutCubic
+            onFinished: root.dismissPanel()
         }
 
         Connections {
@@ -2231,8 +2248,9 @@ Item {
             property: "settleProgress"
             from: 0
             to: 1
-            duration: tabletPanel.flightPhase === "overview" || tabletPanel.flightPhase === "open" ? 310 : 240
-            easing.type: Easing.OutCubic
+            duration: tabletPanel.flightPhase === "overview" || tabletPanel.flightPhase === "open" ? 355 : 240
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.22, 0.42, 0.26, 1, 1, 1]
             onFinished: {
                 const phase = tabletPanel.flightPhase;
                 if (phase === "minimize" && root.overviewWindow) {
