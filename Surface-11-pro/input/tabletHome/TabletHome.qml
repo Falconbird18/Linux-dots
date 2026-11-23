@@ -153,6 +153,34 @@ Item {
         return Math.min(width - (height > width ? 32 : 72), 1112);
     }
 
+    property var recentWindowAddresses: []
+
+    Connections {
+        target: Hyprland
+        function onActiveToplevelChanged() {
+            const address = Hyprland.activeToplevel?.address;
+            if (!address)
+                return;
+            const open = new Set(root.windows.map(window => window.address));
+            root.recentWindowAddresses = [address, ...root.recentWindowAddresses
+                .filter(previous => previous !== address && open.has(previous))];
+        }
+    }
+
+    function rankOverviewWindows(windows) {
+        const activeAddress = Hyprland.activeToplevel?.address;
+        const observed = new Map(recentWindowAddresses.map((address, index) => [address, index]));
+        const rank = window => {
+            if (window.address === activeAddress)
+                return -1;
+            if (observed.has(window.address))
+                return observed.get(window.address);
+            const history = window.lastIpcObject?.focusHistoryID;
+            return Number.isInteger(history) && history >= 0 ? observed.size + history : Infinity;
+        };
+        return Array.from(windows).sort((a, b) => rank(a) - rank(b));
+    }
+
     function windowApp(window) {
         const id = window?.wayland?.appId || window?.lastIpcObject?.class || "";
         return id ? DesktopEntries.heuristicLookup(id) : null;
@@ -1559,8 +1587,22 @@ Item {
             dynamicRoles: true
         }
 
+        property var taskWindowOrder: []
+
+        function taskCardIndex(window) {
+            if (window) {
+                for (let i = 0; i < taskCards.count; i++) {
+                    if (taskCards.get(i).address === window.address)
+                        return i;
+                }
+            }
+            return -1;
+        }
+
         function syncTaskCards() {
-            const windows = taskMode ? root.overviewWindows : [];
+            const order = new Map(taskWindowOrder.map((address, index) => [address, index]));
+            const windows = taskMode ? Array.from(root.overviewWindows).sort((a, b) =>
+                (order.get(a.address) ?? Infinity) - (order.get(b.address) ?? Infinity)) : [];
             const addresses = new Set(windows.map(window => window.address));
             for (let i = taskCards.count - 1; i >= 0; i--) {
                 if (!addresses.has(taskCards.get(i).address))
@@ -1922,7 +1964,7 @@ Item {
                 return;
             if (root.panel === "overview") {
                 const window = root.surfaceWindow();
-                const index = root.windows.indexOf(window);
+                const index = taskCardIndex(window);
                 const card = index >= 0 ? taskGrid.itemAtIndex(index) : null;
                 if (window?.wayland && card?.previewItem) {
                     openCard(window, card.previewItem);
@@ -1954,6 +1996,8 @@ Item {
             }
 
             function onPanelChanged() {
+                tabletPanel.taskWindowOrder = tabletPanel.taskMode
+                    ? root.rankOverviewWindows(root.windows).map(window => window.address) : [];
                 tabletPanel.syncTaskCards();
                 if (!tabletPanel.taskMode) {
                     tabletPanel.clearWindowMove();
@@ -1972,7 +2016,7 @@ Item {
                     Qt.callLater(() => {
                         if (!root.overviewWindow || root.panel !== "overview")
                             return;
-                        const index = root.windows.indexOf(root.overviewWindow);
+                        const index = tabletPanel.taskCardIndex(root.overviewWindow);
                         taskGrid.forceLayout();
                         if (index >= 0) {
                             taskGrid.positionViewAtIndex(index, GridView.Center);
@@ -1980,7 +2024,7 @@ Item {
                             tabletPanel.overviewCard = taskGrid.itemAtIndex(index)?.previewItem ?? null;
                             const next = index + 1 < taskGrid.count ? index + 1 : index - 1;
                             if (next >= 0) {
-                                const window = root.windows[next];
+                                const window = taskCards.get(next)?.modelData;
                                 if (window?.wayland) {
                                     tabletPanel.companionWindow = window;
                                     tabletPanel.companionCard = taskGrid.itemAtIndex(next)?.previewItem ?? null;
@@ -1992,6 +2036,8 @@ Item {
                     tabletPanel.clearFlight();
                     if (root.panel)
                         enter.restart();
+                    if (tabletPanel.taskMode)
+                        Qt.callLater(() => taskGrid.positionViewAtBeginning());
                     if (root.panel === "launcher") {
                         Qt.callLater(() => {
                             if (root.panel === "launcher")
@@ -2299,6 +2345,7 @@ Item {
                 cellHeight: Math.max(1, Math.floor(height / rows))
                 model: taskCards
                 layoutDirection: Qt.RightToLeft
+                verticalLayoutDirection: GridView.BottomToTop
                 removeDisplaced: Transition {
                     enabled: tabletPanel.taskMode && !tabletPanel.workspaceCommit && !workspaceRecover.running
                         && !workspaceReflowMotion.running
