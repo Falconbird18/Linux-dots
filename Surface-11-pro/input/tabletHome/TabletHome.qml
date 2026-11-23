@@ -2389,21 +2389,25 @@ Item {
                         panelContent.height - overviewDock.implicitHeight - panelContent.spacing)
                     readonly property real normalCellHeight: Math.max(1, Math.floor(normalViewportHeight / rows))
                     readonly property real normalPreviewHeight: Math.max(1, normalCellHeight - 2 * cardInset - 30)
-                    readonly property real previewHeight: root.workspaceMode ? workspaceStrip.desktopHeight
-                        : normalPreviewHeight + (workspaceStrip.desktopHeight - normalPreviewHeight)
-                            * Math.min(1, tabletPanel.workspaceReveal * 2.4)
+                    readonly property real previewHeight: root.workspaceMode ? workspaceStrip.desktopHeight : normalPreviewHeight
                     readonly property real previewWidth: previewHeight * screenAspect
+                    // Scale the existing grid instead of changing cell sizes during the pull.
+                    readonly property real workspaceScale: root.workspaceMode ? 1
+                        : 1 + (workspaceStrip.desktopHeight / normalPreviewHeight - 1)
+                            * Math.min(1, tabletPanel.workspaceReveal * 2.4)
                     readonly property real transitionProgress: tabletPanel.flightPhase === "overview" ? 1 - tabletPanel.overviewOpacity
                         : tabletPanel.flightPhase ? 0
                         : Math.min(1, Math.abs(sheetOffset.x) / Math.max(1, tabletPanel.width * 0.22))
                     readonly property real transitionGap: 72 * transitionProgress
 
-                    readonly property bool topAnchored: !root.workspaceMode && (tabletPanel.workspacePulling
-                        || (workspaceRecover.running && (!tabletPanel.workspaceCommit || tabletPanel.workspaceRevealTarget === 1)))
-                    readonly property real scaledViewportHeight: normalViewportHeight * cellHeight / normalCellHeight
                     anchors { top: parent.top; left: parent.left; right: parent.right }
-                    height: topAnchored ? scaledViewportHeight
-                        + (taskViewport.height - scaledViewportHeight) * tabletPanel.workspaceLayout : taskViewport.height
+                    height: root.workspaceMode ? taskViewport.height : normalViewportHeight
+                    transform: Scale {
+                        origin.x: taskGrid.width - taskViewport.sideInset
+                        origin.y: 0
+                        xScale: taskGrid.workspaceScale
+                        yScale: taskGrid.workspaceScale
+                    }
                     leftMargin: root.workspaceMode ? 0 : taskViewport.sideInset
                     rightMargin: root.workspaceMode ? 0 : taskViewport.sideInset
                     flow: root.workspaceMode ? GridView.FlowLeftToRight : GridView.FlowTopToBottom
@@ -2510,7 +2514,8 @@ Item {
                             readonly property real cardCenter: card.x - taskGrid.contentX + card.width / 2
                             readonly property rect frame: {
                                 // Position depends on both the layout and the scrolling viewport.
-                                const layout = taskGrid.contentX + taskGrid.contentY + taskGrid.y + card.x + card.y;
+                                const layout = taskGrid.contentX + taskGrid.contentY + taskGrid.y
+                                    + taskGrid.workspaceScale + card.x + card.y;
                                 return card.previewFrame();
                             }
                             readonly property real transfer: card.modelData?.workspace?.id !== root.monitor?.activeWorkspace?.id
@@ -2532,9 +2537,11 @@ Item {
                                         + (root.workspaceMode ? tabletPanel.workspaceOffset
                                             : tabletPanel.flightPhase ? -taskGrid.width * 0.22 * taskGrid.transitionProgress : sheetOffset.x))
                                     + (cardSurface.arrivalFrame ? cardSurface.arrival * (cardSurface.arrivalFrame.x
-                                        + cardSurface.arrivalFrame.width / 2 - cardSurface.frame.x - cardSurface.frame.width / 2) : 0)
+                                        + cardSurface.arrivalFrame.width / 2 - cardSurface.frame.x - cardSurface.frame.width / 2)
+                                        / taskGrid.workspaceScale : 0)
                                 y: card.displacement + (cardSurface.arrivalFrame ? cardSurface.arrival * (cardSurface.arrivalFrame.y
-                                    + cardSurface.arrivalFrame.height / 2 - cardSurface.frame.y - cardSurface.frame.height / 2) : 0)
+                                    + cardSurface.arrivalFrame.height / 2 - cardSurface.frame.y - cardSurface.frame.height / 2)
+                                    / taskGrid.workspaceScale : 0)
                             }
                             opacity: (1 - 0.85 * removalProgress) * (1 - transfer)
 
@@ -2684,7 +2691,7 @@ Item {
         Item {
             anchors.fill: parent
             clip: true
-            visible: tabletPanel.taskMode && (root.workspaceMode || tabletPanel.workspacePulling || workspaceRecover.running)
+            visible: tabletPanel.taskMode
             opacity: panelContent.opacity
 
             ListView {
@@ -2702,7 +2709,7 @@ Item {
                 interactive: !tabletPanel.movingWindow && !tabletPanel.workspacePulling && !workspaceRecover.running
                 boundsBehavior: Flickable.DragAndOvershootBounds
                 flickDeceleration: 1150
-                model: visible ? [...root.workspaces, null] : []
+                model: tabletPanel.taskMode ? [...root.workspaces, null] : []
 
                 delegate: Item {
                     id: workspaceTile
@@ -2823,8 +2830,12 @@ Item {
                     }
 
                     TapHandler {
+                        enabled: root.workspaceMode && !tabletPanel.movingWindow
+                            && !tabletPanel.workspacePulling && !workspaceRecover.running
                         onTapped: {
-                            if (workspaceTile.modelData)
+                            if (workspaceTile.selected && workspaceTile.modelData)
+                                tabletPanel.dismissAnimated();
+                            else if (workspaceTile.modelData)
                                 root.switchWorkspace(root.workspaceSelector(workspaceTile.modelData));
                             else
                                 root.newWorkspace();
