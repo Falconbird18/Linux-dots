@@ -186,6 +186,16 @@ Item {
         return id ? DesktopEntries.heuristicLookup(id) : null;
     }
 
+    function fitWindowPreview(window, sourceSize, width, height) {
+        const size = window?.lastIpcObject?.size;
+        const aspect = sourceSize.width > 0 && sourceSize.height > 0
+            ? sourceSize.width / sourceSize.height
+            : size?.[0] > 0 && size?.[1] > 0 ? size[0] / size[1]
+            : (tabletScreen?.width ?? 16) / Math.max(1, tabletScreen?.height ?? 10);
+        const fittedHeight = Math.min(Math.max(1, height), Math.max(1, width) / aspect);
+        return Qt.size(fittedHeight * aspect, fittedHeight);
+    }
+
     function windowIcon(window) {
         const id = window?.wayland?.appId || window?.lastIpcObject?.class || "";
         return Paths.getAppIcon(id, windowApp(window)) || Quickshell.iconPath("application-x-executable");
@@ -2363,14 +2373,16 @@ Item {
                     required property var modelData
                     property real displacement: 0
                     property bool closing: false
+                    readonly property real inset: taskGrid.portrait ? 7 : 10
+                    readonly property size fittedPreview: root.fitWindowPreview(modelData, preview.captureSize,
+                        width - 2 * inset, height - 2 * inset - 30)
                     width: taskGrid.cellWidth
                     height: taskGrid.cellHeight
                     z: closeSwipe.active || closing ? 2 : 1
 
                     function previewFrame() {
-                        const inset = taskGrid.portrait ? 7 : 10;
-                        return card.mapToItem(tabletPanel.contentItem, inset, inset + 30,
-                            Math.max(1, width - 2 * inset), Math.max(1, height - 2 * inset - 30));
+                        return card.mapToItem(tabletPanel.contentItem, (width - fittedPreview.width) / 2, inset + 30,
+                            fittedPreview.width, fittedPreview.height);
                     }
 
                     function open() {
@@ -2492,12 +2504,13 @@ Item {
                             WindowThumbnail {
                                 id: preview
                                 window: card.modelData
-                                crop: true
                                 opacity: (root.overviewWindow === card.modelData && tabletPanel.flightReady)
                                     || (tabletPanel.companionWindow === card.modelData && overviewPreview.item?.companionReady)
                                     || (tabletPanel.movingWindow === card.modelData && movePreview.item?.hasContent) ? 0 : 1
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: card.fittedPreview.width
+                                Layout.preferredHeight: card.fittedPreview.height
+                                Layout.maximumHeight: card.fittedPreview.height
                                 radius: root.previewRadius
                                 color: "transparent"
 
@@ -2554,6 +2567,11 @@ Item {
                                             card.displacement = 0;
                                     }
                                 }
+                            }
+
+                            Item {
+                                Layout.fillHeight: true
+                                visible: card.fittedPreview.height + 1 < card.height - 2 * card.inset - 30
                             }
                         }
                     }
@@ -2786,7 +2804,6 @@ Item {
                     sourceComponent: WindowThumbnail {
                         window: tabletPanel.companionWindow
                         color: "transparent"
-                        crop: true
                         property real captureOpacity: tabletPanel.flightReady && hasContent ? 1 : 0
                         opacity: Math.max(0.001, captureOpacity * flight.companionOpacity)
                         Behavior on captureOpacity {
@@ -2805,7 +2822,6 @@ Item {
                     id: flightThumbnail
                     window: root.overviewWindow
                     color: "transparent"
-                    crop: true
                     opacity: !tabletPanel.flightReady ? 0.001
                         : tabletPanel.flightPhase === "minimize" ? 1 - Math.pow(tabletPanel.settleProgress, 5)
                         : 1
@@ -3057,6 +3073,7 @@ Item {
         id: thumbnail
         required property var window
         readonly property alias hasContent: capture.hasContent
+        readonly property alias captureSize: capture.sourceSize
         property bool crop: false
         color: Theme.surfaceContainerHigh
         radius: 10
