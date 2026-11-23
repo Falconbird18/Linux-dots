@@ -492,14 +492,23 @@ Item {
     function minimizeWindow(window) {
         if (minimizingWindow)
             return;
+        minimizeTarget = homePosition(window);
+        minimizeStart = windowGeometry(window);
+        minimizingWindow = window;
+        minimizeDeadline.restart();
+    }
+
+    function homePosition(window) {
         const app = windowApp(window);
         const destination = homeDock.pinItem(app?.id);
         const slot = slots.indexOf(app?.id) - pages.currentIndex * pageSize;
         const target = destination ?? (slot >= 0 && slot < pageSize ? homeGrid?.tileAt(slot) : null) ?? homeDock;
-        minimizeTarget = target.mapToItem(desktop.contentItem, target.width / 2, target.height / 2);
-        minimizeStart = windowGeometry(window);
-        minimizingWindow = window;
-        minimizeDeadline.restart();
+        return target.mapToItem(desktop.contentItem, target.width / 2, target.height / 2);
+    }
+
+    function hideWindow(window) {
+        hiddenOrigins[window.address] = workspaceSelector(window.workspace);
+        HyprlandService.moveToWorkspace(hiddenWorkspace, window.address, false);
     }
 
     function windowGeometry(window) {
@@ -516,8 +525,7 @@ Item {
         if (!window || minimizeAnimating)
             return;
         minimizeDeadline.stop();
-        hiddenOrigins[window.address] = workspaceSelector(window.workspace);
-        HyprlandService.moveToWorkspace(hiddenWorkspace, window.address, false);
+        hideWindow(window);
         minimizeAnimating = true;
         minimizeMotion.restart();
     }
@@ -564,6 +572,10 @@ Item {
             return;
         }
         const bottom = action === "bottom" || action === "bottom-overview";
+        if (bottom && tabletPanel.flightPhase === "drag") {
+            tabletPanel.settleFlight(action === "bottom" ? "minimize" : "overview");
+            return;
+        }
         if (panel) {
             if (bottom)
                 tabletPanel.dismissAnimated();
@@ -582,7 +594,6 @@ Item {
             if (window && action === "bottom") {
                 minimizeWindow(window);
             } else {
-                overviewWindow = window?.wayland ? window : null;
                 panel = "overview";
             }
         } else if (action === "settings" && !window) {
@@ -608,6 +619,31 @@ Item {
     onTabletScreenChanged: {
         if (modeFile.loaded)
             setChromeHidden(tabletMode && tabletScreen !== null);
+    }
+
+    SocketServer {
+        active: root.runtimeDir !== ""
+        path: root.runtimeDir + "/surface11-tablet-gestures.sock"
+        handler: Socket {
+            onConnectionStateChanged: {
+                if (!connected && tabletPanel.flightPhase === "drag")
+                    tabletPanel.settleFlight("return");
+            }
+            parser: SplitParser {
+                onRead: line => {
+                    let message;
+                    try {
+                        message = JSON.parse(line);
+                    } catch (error) {
+                        return;
+                    }
+                    if (typeof message.action === "string")
+                        root.handleGesture(message.action);
+                    else if (message.distance === null || Number.isFinite(message.distance))
+                        tabletPanel.trackFlight(message.distance);
+                }
+            }
+        }
     }
 
     IpcHandler {
@@ -1068,7 +1104,7 @@ Item {
                                     model: root.pageSize
 
                                     TabletAppTile {
-                                        id: tile
+                                        id: homeTile
 
                                         required property int index
                                         readonly property int slot: page.index * root.pageSize + index
@@ -1095,9 +1131,9 @@ Item {
                                         TileDragArea {
                                             anchors.fill: parent
                                             source: "home"
-                                            index: tile.slot
-                                            app: tile.app
-                                            onTapped: root.tapSlot(tile.slot)
+                                            index: homeTile.slot
+                                            app: homeTile.app
+                                            onTapped: root.tapSlot(homeTile.slot)
                                         }
                                     }
                                 }
@@ -1358,23 +1394,79 @@ Item {
         WlrLayershell.namespace: "surface11-tablet-panel"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
 
+        property string flightPhase: ""
         property rect overviewStart
         property var overviewCard: null
-        property real overviewProgress: 1
+        property real dragProgress: 0
+        property rect settleStart
+        property rect settleTarget
+        property real settleProgress: 0
+        property real settleFromOpacity: 0
+        readonly property bool flightReady: overviewPreview.item?.hasContent ?? false
+        readonly property real overviewOpacity: flightPhase === "drag" ? dragProgress
+            : flightPhase === "overview" ? settleFromOpacity + (1 - settleFromOpacity) * settleProgress
+            : flightPhase ? settleFromOpacity * (1 - settleProgress) : 1
 
-        function startOverviewMotion() {
-            if (overviewCard && overviewPreview.item?.hasContent && !overviewMotion.running) {
-                overviewDeadline.stop();
-                overviewMotion.start();
+        function trackFlight(distance) {
+            if (distance === null) {
+                if (flightPhase === "drag")
+                    settleFlight("return");
+                return;
             }
+            if (!root.available || root.editing || root.dragSource || root.minimizingWindow)
+                return;
+            if (!flightPhase && !root.panel) {
+                if (PopoutService.notificationCenterPopout?.shouldBeVisible
+                    || PopoutService.controlCenterPopout?.shouldBeVisible)
+                    return;
+                const window = root.surfaceWindow();
+                if (!window?.wayland)
+                    return;
+                overviewStart = root.windowGeometry(window);
+                dragProgress = 0;
+                flightPhase = "drag";
+                root.overviewWindow = window;
+                root.panel = "overview";
+            }
+            if (flightPhase === "drag")
+                dragProgress = Math.min(0.86, Math.max(0, distance / 0.42));
+        }
+
+        function settleFlight(phase) {
+            const preview = overviewPreview.item;
+            if (!flightReady || !preview || (phase === "overview" && !overviewCard)) {
+                const window = root.overviewWindow;
+                clearFlight();
+                if (phase === "overview")
+                    enter.restart();
+                else {
+                    root.dismissPanel();
+                    if (phase === "minimize" && window)
+                        root.minimizeWindow(window);
+                }
+                return;
+            }
+            settleStart = preview.bounds;
+            settleFromOpacity = overviewOpacity;
+            settleProgress = 0;
+            settleTarget = phase === "overview" ? preview.destination : overviewStart;
+            if (phase === "minimize") {
+                const target = root.homePosition(root.overviewWindow);
+                settleTarget = Qt.rect(target.x - 23, target.y - 23, 46, 46);
+            }
+            flightPhase = phase;
+            overviewMotion.restart();
+        }
+
+        function clearFlight() {
+            overviewMotion.stop();
+            root.overviewWindow = null;
+            overviewCard = null;
+            flightPhase = "";
         }
 
         function dismissAnimated() {
-            if (!leave.running) {
-                overviewDeadline.stop();
-                overviewMotion.stop();
-                root.overviewWindow = null;
-                tabletPanel.overviewProgress = 1;
+            if (!leave.running && !flightPhase) {
                 enter.stop();
                 leave.start();
             }
@@ -1382,18 +1474,16 @@ Item {
 
         Connections {
             target: root
+            function onAvailableChanged() {
+                if (!root.available && tabletPanel.flightPhase)
+                    root.dismissPanel();
+            }
             function onPanelChanged() {
                 leave.stop();
-                overviewMotion.stop();
-                overviewDeadline.stop();
-                tabletPanel.overviewCard = null;
+                enter.stop();
                 if (root.panel === "overview" && root.overviewWindow) {
-                    enter.stop();
                     panelContent.sheetOpacity = 1;
                     sheetOffset.y = 0;
-                    tabletPanel.overviewStart = root.windowGeometry(root.overviewWindow);
-                    tabletPanel.overviewProgress = 0;
-                    overviewDeadline.start();
                     Qt.callLater(() => {
                         if (!root.overviewWindow || root.panel !== "overview")
                             return;
@@ -1403,11 +1493,10 @@ Item {
                             taskGrid.positionViewAtIndex(index, GridView.Contain);
                             taskGrid.forceLayout();
                             tabletPanel.overviewCard = taskGrid.itemAtIndex(index)?.previewItem ?? null;
-                            tabletPanel.startOverviewMotion();
                         }
                     });
                 } else {
-                    tabletPanel.overviewProgress = 1;
+                    tabletPanel.clearFlight();
                     if (root.panel)
                         enter.restart();
                 }
@@ -1417,7 +1506,8 @@ Item {
         Item {
             anchors.fill: parent
             visible: tabletPanel.taskMode
-            opacity: tabletPanel.overviewProgress
+            opacity: !tabletPanel.flightPhase || (tabletPanel.flightReady
+                && (tabletPanel.dragProgress > 0 || tabletPanel.flightPhase !== "drag")) ? 1 : 0
 
             Rectangle {
                 anchors.fill: parent
@@ -1456,7 +1546,7 @@ Item {
             width: root.homeWidth(parent.width, parent.height)
             spacing: 14
             property real sheetOpacity: 1
-            opacity: sheetOpacity * tabletPanel.overviewProgress
+            opacity: sheetOpacity * (tabletPanel.flightPhase && !tabletPanel.flightReady ? 0 : tabletPanel.overviewOpacity)
             enabled: !leave.running && !root.overviewWindow
             transform: Translate { id: sheetOffset }
 
@@ -1949,30 +2039,37 @@ Item {
             id: overviewPreview
             anchors.fill: parent
             active: root.available && root.panel === "overview" && !!root.overviewWindow
-            onLoaded: tabletPanel.startOverviewMotion()
 
             sourceComponent: Item {
                 id: flight
-                readonly property alias hasContent: thumbnail.hasContent
+                readonly property alias hasContent: flightThumbnail.hasContent
+                readonly property rect origin: tabletPanel.overviewStart
                 readonly property rect destination: tabletPanel.overviewCard
                     ? tabletPanel.overviewCard.mapToItem(overviewPreview, 0, 0,
                         tabletPanel.overviewCard.width, tabletPanel.overviewCard.height)
-                    : tabletPanel.overviewStart
-                readonly property rect origin: tabletPanel.overviewStart
-                readonly property real progress: tabletPanel.overviewProgress
-
-                onHasContentChanged: tabletPanel.startOverviewMotion()
+                    : Qt.rect(origin.x + origin.width * 0.18, origin.y - origin.height * 0.10,
+                              origin.width * 0.64, origin.height * 0.64)
+                readonly property bool dragging: tabletPanel.flightPhase === "drag"
+                readonly property rect from: dragging ? origin : tabletPanel.settleStart
+                readonly property rect to: dragging ? destination : tabletPanel.settleTarget
+                readonly property real progress: dragging ? tabletPanel.dragProgress : tabletPanel.settleProgress
+                readonly property rect bounds: Qt.rect(
+                    from.x + (to.x - from.x) * progress,
+                    from.y + (to.y - from.y) * progress,
+                    from.width + (to.width - from.width) * progress,
+                    from.height + (to.height - from.height) * progress)
 
                 WindowThumbnail {
-                    id: thumbnail
+                    id: flightThumbnail
                     window: root.overviewWindow
-                    // Keep the capture rendering while it warms up.
-                    opacity: overviewMotion.running ? 1 : 0.001
-                    x: flight.origin.x + (flight.destination.x - flight.origin.x) * flight.progress
-                    y: flight.origin.y + (flight.destination.y - flight.origin.y) * flight.progress
-                    width: flight.origin.width + (flight.destination.width - flight.origin.width) * flight.progress
-                    height: flight.origin.height + (flight.destination.height - flight.origin.height) * flight.progress
-                    radius: 18 * flight.progress
+                    opacity: !hasContent ? 0.001
+                        : tabletPanel.flightPhase === "minimize" ? 1 - Math.pow(tabletPanel.settleProgress, 5)
+                        : 1
+                    x: flight.bounds.x
+                    y: flight.bounds.y
+                    width: flight.bounds.width
+                    height: flight.bounds.height
+                    radius: 18 * tabletPanel.overviewOpacity
                 }
             }
         }
@@ -1980,21 +2077,18 @@ Item {
         NumberAnimation {
             id: overviewMotion
             target: tabletPanel
-            property: "overviewProgress"
+            property: "settleProgress"
             from: 0
             to: 1
-            duration: 320
+            duration: tabletPanel.flightPhase === "overview" ? 240 : 220
             easing.type: Easing.OutCubic
-            onFinished: root.overviewWindow = null
-        }
-
-        Timer {
-            id: overviewDeadline
-            interval: 200
-            onTriggered: {
-                root.overviewWindow = null;
-                tabletPanel.overviewProgress = 1;
-                enter.restart();
+            onFinished: {
+                const phase = tabletPanel.flightPhase;
+                if (phase === "minimize" && root.overviewWindow)
+                    root.hideWindow(root.overviewWindow);
+                tabletPanel.clearFlight();
+                if (phase !== "overview")
+                    root.dismissPanel();
             }
         }
     }

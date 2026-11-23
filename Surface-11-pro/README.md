@@ -91,7 +91,7 @@ home-screen apps move to later pages and existing pins fill the remaining slots.
 | Pull down from the top center | Open Notifications |
 | Pull down from the top right | Open Dux Quick Settings |
 | Swipe up briefly from the very bottom while in an app | Minimize the current window |
-| Swipe up slowly from the very bottom while in an app | Shrink the window into its card in Exposé |
+| Swipe up slowly from the very bottom while in an app | The window follows your finger and settles into its Exposé card on release |
 | Swipe up from the very bottom on the desktop | Open Exposé |
 | Swipe a window card up | Close that window |
 | Tap the bottom handle | Browse workspace previews or create a workspace |

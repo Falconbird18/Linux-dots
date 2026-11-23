@@ -77,6 +77,29 @@ class Gestures(unittest.TestCase):
                 self.assertIsNone(self.event('move', 0, y=end_y, now=duration * 0.9))
                 self.assertEqual(self.event('up', 0, now=duration), action)
 
+    def test_bottom_drag_streams_progress_before_release(self):
+        distances = []
+        self.swipe = effects.Swipe(distances.append)
+        self.event('down', 0, y=0.95, now=0)
+        self.event('move', 0, y=0.945, now=0.05)
+        self.assertEqual(distances, [])
+        for y in (0.91, 0.83, 0.88):
+            self.assertIsNone(self.event('move', 0, y=y, now=0.4))
+        self.assertEqual([round(distance, 2) for distance in distances], [0.04, 0.12, 0.07])
+        self.assertEqual(self.event('up', 0, now=0.65), 'bottom-overview')
+
+    def test_bottom_drag_returns_when_reversed_cancelled_or_multitouched(self):
+        for ending in ('up', 'cancel', 'down'):
+            with self.subTest(ending=ending):
+                distances = []
+                self.swipe = effects.Swipe(distances.append)
+                self.event('down', 0, y=0.98, now=0)
+                self.event('move', 0, y=0.8, now=0.3)
+                if ending == 'up':
+                    self.event('move', 0, y=0.975, now=0.45)
+                self.assertIsNone(self.event(ending, 1 if ending == 'down' else 0, now=0.5))
+                self.assertIsNone(distances[-1])
+
     def test_top_right_opens_settings_and_bottom_edge_switches_workspaces(self):
         for x, y, end_x, end_y, action in (
             (0.86, 0.04, 0.85, 0.30, 'settings-top'),

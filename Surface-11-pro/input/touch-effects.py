@@ -11,7 +11,9 @@ import time
 
 
 class Swipe:
-    def __init__(self):
+    def __init__(self, track=lambda distance: None):
+        self.track = track
+        self.bottom_drag = False
         self.points = {}
         self.origins = {}
         self.started = 0
@@ -26,6 +28,7 @@ class Swipe:
                 self.blocked = False
                 self.single_origin = (event['x'], event['y'])
             else:
+                self.cancel_bottom_drag()
                 self.single_origin = None
             self.points[key] = (event['x'], event['y'])
             if len(self.points) == 3:
@@ -43,8 +46,15 @@ class Swipe:
                 if kind == 'up' and start and last:
                     dx, dy = last[0] - start[0], last[1] - start[1]
                     duration = now - self.started
-                    if start[1] >= 0.96 and -dy >= 0.07 and -dy >= 2 * abs(dx):
-                        return 'bottom-overview' if duration >= 0.45 else 'bottom'
+                    slow = duration >= 0.45
+                    minimum_lift = 0.055 if slow else 0.07
+                    if (start[1] >= 0.94 and -dy >= minimum_lift
+                            and (self.bottom_drag or -dy >= 2 * abs(dx))):
+                        self.bottom_drag = False
+                        return 'bottom-overview' if slow else 'bottom'
+                    if self.bottom_drag:
+                        self.cancel_bottom_drag()
+                        return None
                     if duration > 0.55:
                         return None
                     if start[1] >= 0.94 and abs(dx) >= 0.11 and abs(dx) >= 2 * abs(dy):
@@ -55,8 +65,15 @@ class Swipe:
                                 return 'settings-top' if start[0] >= 0.76 else 'notifications-top'
                             return 'settings'
                         return 'launcher'
+                self.cancel_bottom_drag()
         elif kind == 'move' and key in self.points:
             self.points[key] = (event['x'], event['y'])
+            if self.single_origin and self.single_origin[1] >= 0.94:
+                x, y = self.single_origin
+                lift = y - event['y']
+                if self.bottom_drag or (lift >= 0.015 and lift >= 2 * abs(event['x'] - x)):
+                    self.bottom_drag = True
+                    self.track(max(0, lift))
             if len(self.points) == 3 and not self.blocked and self.origins:
                 deltas = [(p[0] - self.origins[k][0], p[1] - self.origins[k][1])
                           for k, p in self.points.items()]
@@ -70,6 +87,33 @@ class Swipe:
                     return '+1' if dx < 0 else '-1'
         return None
 
+    def cancel_bottom_drag(self):
+        if self.bottom_drag:
+            self.bottom_drag = False
+            self.track(None)
+
+
+class TabletHome:
+    def __init__(self, runtime_dir):
+        self.path = runtime_dir / 'surface11-tablet-gestures.sock'
+        self.connection = None
+
+    def send(self, **message):
+        try:
+            if self.connection is None:
+                self.connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.connection.setblocking(False)
+                self.connection.connect(str(self.path))
+            self.connection.sendall((json.dumps(message) + '\n').encode())
+            return True
+        except OSError:
+            self.connection.close()
+            self.connection = None
+            return False
+
+    def track(self, distance):
+        self.send(distance=distance)
+
 
 def main():
     path = Path(os.environ['XDG_RUNTIME_DIR']) / 'surface11-touch-events.sock'
@@ -78,7 +122,8 @@ def main():
     receiver.bind(str(path))
     os.chmod(path, 0o600)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    swipe = Swipe()
+    tablet_home = TabletHome(path.parent)
+    swipe = Swipe(tablet_home.track)
     try:
         while True:
             event = json.loads(receiver.recv(4096))
@@ -91,7 +136,7 @@ def main():
                                         text=True, capture_output=True, timeout=3)
                 if result.returncode or result.stdout.strip() != 'ok':
                     print('Workspace swipe failed', file=sys.stderr, flush=True)
-            elif direction:
+            elif direction and not tablet_home.send(action=direction):
                 try:
                     subprocess.run(['dms', 'ipc', 'call', 'tablet-home', 'gesture', direction],
                                    capture_output=True, timeout=2)
