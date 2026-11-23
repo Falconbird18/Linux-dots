@@ -1278,7 +1278,7 @@ Item {
 
     PanelWindow {
         screen: root.tabletScreen
-        visible: root.available && !root.hasForegroundApp
+        visible: root.available && !root.hasForegroundApp && root.panel !== "overview" && root.panel !== "workspaces"
         anchors { left: true; right: true; top: true }
         implicitHeight: 42
         exclusiveZone: 40
@@ -1401,27 +1401,26 @@ Item {
         property rect settleTarget
         property real settleProgress: 0
         property real settleFromOpacity: 0
-        property real settleFromPath: 0
-        readonly property real pathProgress: flightPhase === "drag" ? dragProgress
-            : flightPhase === "overview" ? settleFromPath + (1 - settleFromPath) * settleProgress
+        property real settleFromBlur: 0
+        readonly property real backdropBlur: flightPhase === "drag" ? Math.min(1, dragProgress * 1.65)
+            : flightPhase === "overview" ? settleFromBlur + (1 - settleFromBlur) * settleProgress
             : flightPhase === "open" ? 1 - settleProgress
-            : flightPhase === "return" ? settleFromPath * (1 - settleProgress) : 0
+            : flightPhase ? settleFromBlur * (1 - settleProgress) : 1
 
         function mixRect(a, b, t) {
             return Qt.rect(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
                            a.width + (b.width - a.width) * t, a.height + (b.height - a.height) * t);
         }
 
-        function overviewBounds(origin, card, progress) {
-            const centerProgress = Math.min(1, progress / 0.55);
-            const scale = 1 - 0.30 * (1 - Math.pow(1 - centerProgress, 2));
+        function centeredBounds(origin, progress) {
+            const scale = 1 - 0.48 * progress;
             const width = origin.width * scale;
             const height = origin.height * scale;
-            const centered = Qt.rect((origin.x + (origin.width - width) / 2) * scale + (tabletPanel.width - width) / 2 * (1 - scale),
-                                     (origin.y + (origin.height - height) / 2) * scale + (tabletPanel.height - height) / 2 * (1 - scale),
-                                     width, height);
-            const t = Math.max(0, (progress - 0.34) / 0.66);
-            return mixRect(centered, card, t * t * (3 - 2 * t));
+            const centerX = origin.x + origin.width / 2;
+            const centerY = origin.y + origin.height / 2;
+            return Qt.rect(centerX + (tabletPanel.width / 2 - centerX) * progress - width / 2,
+                           centerY + (tabletPanel.height / 2 - centerY) * progress - height / 2,
+                           width, height);
         }
 
         function openCard(window, preview) {
@@ -1481,7 +1480,7 @@ Item {
                 root.panel = "overview";
             }
             if (flightPhase === "drag")
-                dragProgress = Math.min(0.86, Math.max(0, distance / 0.34));
+                dragProgress = 1 - Math.exp(-Math.max(0, distance) / 0.25);
         }
 
         function settleFlight(phase) {
@@ -1500,7 +1499,7 @@ Item {
             }
             settleStart = preview.bounds;
             settleFromOpacity = overviewOpacity;
-            settleFromPath = pathProgress;
+            settleFromBlur = backdropBlur;
             settleProgress = 0;
             settleTarget = phase === "overview" ? preview.destination : overviewStart;
             if (phase === "minimize") {
@@ -1583,8 +1582,8 @@ Item {
             Image {
                 id: taskWallpaper
                 anchors.fill: parent
-                visible: false
-                source: tabletPanel.taskMode && root.wallpaper ? Paths.toFileUrl(root.wallpaper) : ""
+                visible: tabletPanel.flightPhase !== ""
+                source: root.wallpaper ? Paths.toFileUrl(root.wallpaper) : ""
                 sourceSize.width: 1000
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
@@ -1598,11 +1597,13 @@ Item {
                 blurMax: 42
                 autoPaddingEnabled: false
                 visible: taskWallpaper.status === Image.Ready
+                opacity: tabletPanel.backdropBlur
             }
 
             Rectangle {
                 anchors.fill: parent
                 color: "#24ffffff"
+                opacity: tabletPanel.backdropBlur
             }
         }
 
@@ -2101,9 +2102,17 @@ Item {
                         tabletPanel.overviewCard.width, tabletPanel.overviewCard.height)
                     : Qt.rect(origin.x + origin.width * 0.18, origin.y - origin.height * 0.10,
                               origin.width * 0.64, origin.height * 0.64)
-                readonly property rect bounds: tabletPanel.flightPhase === "minimize"
-                    ? tabletPanel.mixRect(tabletPanel.settleStart, tabletPanel.settleTarget, tabletPanel.settleProgress)
-                    : tabletPanel.overviewBounds(origin, destination, tabletPanel.pathProgress)
+                readonly property rect bounds: {
+                    if (tabletPanel.flightPhase === "drag")
+                        return tabletPanel.centeredBounds(origin, tabletPanel.dragProgress);
+                    const t = tabletPanel.settleProgress;
+                    if (tabletPanel.flightPhase === "open") {
+                        const center = tabletPanel.centeredBounds(origin, 0.58);
+                        return tabletPanel.mixRect(tabletPanel.mixRect(destination, center, t),
+                                                   tabletPanel.mixRect(center, origin, t), t);
+                    }
+                    return tabletPanel.mixRect(tabletPanel.settleStart, tabletPanel.settleTarget, t);
+                }
 
                 onHasContentChanged: tabletPanel.startOpenMotion()
 
