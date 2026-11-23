@@ -1,0 +1,13 @@
+{
+    "id": "howdySetup",
+    "name": "Howdy Setup",
+    "description": "Choose an IR camera, preview it, and enroll your face.",
+    "version": "1.0.2",
+    "author": "Linux-dots",
+    "type": "daemon",
+    "component": "./HowdySetup.qml",
+    "settings": "./HowdySettings.qml",
+    "icon": "face",
+    "requires_dms": ">=2.1.0",
+    "permissions": ["settings_read", "settings_write"]
+}

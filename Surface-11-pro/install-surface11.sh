@@ -6,7 +6,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 fail() { echo "ERROR: $*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-Usage: bash install-surface11.sh [install|status|cameras|camera-policy|quality|camera-quality|bluetooth|kernel|kernel-build|verify-boot|rotation|touch|undo-cameras]
+Usage: bash install-surface11.sh [install|status|cameras|camera-policy|quality|camera-quality|bluetooth|kernel|kernel-build|verify-boot|rotation|touch|power-button|howdy|undo-cameras]
   install       Default: repair Bluetooth/tablet setup; build kernel or cameras.
   status        Show hardware, kernel, Bluetooth, camera and tablet services.
   cameras       Install/repair standard webcams on the patched custom kernel.
@@ -14,6 +14,8 @@ Usage: bash install-surface11.sh [install|status|cameras|camera-policy|quality|c
   bluetooth     Install/repair Intel PCIe Bluetooth and enable BlueZ at boot.
   rotation      Install/repair smooth Hyprland auto-rotation independently.
   touch         Install/repair tablet keyboard, touchscreen navigation and Dux Tablet Home.
+  power-button  Tap to toggle the built-in display, hold for five seconds to shut down.
+  howdy         Install Howdy and its Dux setup plugin.
   camera-quality [natural|balanced|detail]
                 Update only image processing, with live checks and rollback.
   quality       Measure exposure stability/clipping on both shared app routes.
@@ -31,7 +33,7 @@ HELP
 mode=${1:-install}
 case "$mode" in -h|--help|help) usage; exit 0;; esac
 [[ $# -le 1 || ( $mode == camera-quality && $# == 2 ) ]] || fail 'See --help for command arguments.'
-case "$mode" in install|status|cameras|camera-policy|quality|camera-quality|bluetooth|kernel|kernel-build|verify-boot|rotation|touch|undo-cameras) ;; *) usage >&2; exit 2;; esac
+case "$mode" in install|status|cameras|camera-policy|quality|camera-quality|bluetooth|kernel|kernel-build|verify-boot|rotation|touch|power-button|howdy|undo-cameras) ;; *) usage >&2; exit 2;; esac
 [[ $EUID -ne 0 ]] || fail 'Run as your desktop user, not with sudo before the whole command.'
 [[ $(uname -m) == x86_64 ]] || fail 'This is the Intel installer; Snapdragon/ARM models are unsupported.'
 vendor=$(cat /sys/class/dmi/id/sys_vendor)
@@ -51,6 +53,8 @@ for helper in \
   input/touch-effects.py \
   input/touch-effects.qml \
   input/setup-touch.sh \
+  input/setup-power-button.sh \
+  input/surface11-power-button.py \
   input/surface11-touch.py \
   input/keyboard/build.sh \
   input/keyboard/keyboard.c \
@@ -104,13 +108,42 @@ case "$mode" in
         echo "/dev/video$number: $(cat "/sys/class/video4linux/video$number/name")"
       fi
     done
-    systemctl --user --no-pager status surface11-cameras.service surface11-autorotate.service surface11-touch.service || true
+    systemctl --user --no-pager status surface11-cameras.service surface11-autorotate.service surface11-touch.service surface11-power-button.service || true
     ;;
   bluetooth) bash "$SCRIPT_DIR/bluetooth/setup-bluetooth.sh" install ;;
   camera-policy) bash "$SCRIPT_DIR/camera/setup-system-cameras.sh" policy ;;
   kernel-build) bash "$SCRIPT_DIR/kernel/build-linux-kernel.sh" build ;;
   verify-boot) sudo bash "$SCRIPT_DIR/kernel/verify-boot.sh" ;;
   touch) bash "$SCRIPT_DIR/input/setup-touch.sh" install ;;
+  power-button) bash "$SCRIPT_DIR/input/setup-power-button.sh" ;;
+  howdy)
+    if ! pacman -Qq howdy >/dev/null 2>&1; then
+      # The AUR dlib recipe builds CPU and CUDA packages together by default.
+      if ! pacman -Q python-dlib >/dev/null 2>&1; then
+        (
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          git clone --depth 1 https://aur.archlinux.org/python-dlib.git "$work/python-dlib"
+          cd "$work/python-dlib"
+          grep -qx '_build_cuda=1' PKGBUILD || fail 'The AUR python-dlib recipe changed. Check its CPU-only build option.'
+          sed -i 's/^_build_cuda=1$/_build_cuda=0/' PKGBUILD
+          makepkg -si --needed
+        )
+      fi
+      if command -v paru >/dev/null; then
+        paru -S --needed howdy
+      elif command -v yay >/dev/null; then
+        yay -S --needed howdy
+      else
+        fail 'Install paru or yay to install Howdy from the AUR.'
+      fi
+    fi
+    pacman -Qq howdy >/dev/null || fail 'The Howdy package was not installed.'
+    if ! pacman -Qq v4l-utils >/dev/null 2>&1; then
+      sudo pacman -S --needed v4l-utils
+    fi
+    bash "$SCRIPT_DIR/input/howdySetup/install.sh"
+    ;;
   rotation) bash "$SCRIPT_DIR/input/setup-autorotation.sh" install ;;
   camera-quality) bash "$SCRIPT_DIR/camera/set-camera-quality.sh" "${2:-natural}" ;;
   quality) bash "$SCRIPT_DIR/camera/setup-system-cameras.sh" quality ;;
@@ -120,6 +153,7 @@ case "$mode" in
       bash "$SCRIPT_DIR/bluetooth/setup-bluetooth.sh" install
       bash "$SCRIPT_DIR/input/setup-autorotation.sh" install
       bash "$SCRIPT_DIR/input/setup-touch.sh" install
+      bash "$SCRIPT_DIR/input/setup-power-button.sh"
     fi
     if [[ $mode == kernel || ( $mode == install && $running != "$target" ) ]]; then
       [[ $running != "$target" ]] || fail 'Boot another kernel before rebuilding the same release.'

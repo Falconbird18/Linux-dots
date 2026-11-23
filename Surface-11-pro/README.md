@@ -13,8 +13,22 @@ Run commands from this folder as your desktop user; privileged steps request sud
 | Adjust camera processing | `bash install-surface11.sh camera-quality natural` | Small, checked update with automatic rollback |
 | Restore previous camera processing | `bash install-surface11.sh camera-quality balanced` | Original luminance and color filtering |
 | Set up tablet mode | `bash install-surface11.sh touch` | Keyboard, gestures, touch feedback and the Dux Tablet Home plugin |
+| Set up the power button | `bash install-surface11.sh power-button` | Tap to toggle the built-in display in Hyprland. Hold for five seconds to shut down. |
+| Set up Howdy | `bash install-surface11.sh howdy` | Install Howdy and its Dux camera preview and enrollment plugin. |
 | Repair rotation | `bash install-surface11.sh rotation` | SensorProxy and Hyprland rotation |
 | Repair Bluetooth | `bash install-surface11.sh bluetooth` | BlueZ and controller setup |
+
+### Howdy Setup in Dux
+
+In Dux Settings → Plugins, scan for plugins and enable **Howdy Setup**. Select
+your IR camera, open **Preview / test**, then choose **Enroll face** and test
+again. The plugin prepares the Surface IR stream each time it opens Howdy.
+Dux displays a graphical authentication prompt. The terminal shows Howdy's
+enrollment prompts and diagnostics. Sign-in activation requires separate PAM setup.
+
+On another Arch-based computer with Howdy 2.6, Python and `v4l-utils` already
+installed, run `bash input/howdySetup/install.sh` from this folder to install
+just the Dux plugin. USB Video Class cameras appear in the camera picker.
 
 ### Tablet Home
 
