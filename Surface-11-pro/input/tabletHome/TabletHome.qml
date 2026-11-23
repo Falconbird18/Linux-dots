@@ -186,11 +186,6 @@ Item {
         return id ? DesktopEntries.heuristicLookup(id) : null;
     }
 
-    function windowAspect(window) {
-        const size = window?.lastIpcObject?.size;
-        return size?.[0] > 0 && size?.[1] > 0 ? size[0] / size[1] : 1.6;
-    }
-
     function windowIcon(window) {
         const id = window?.wayland?.appId || window?.lastIpcObject?.class || "";
         return Paths.getAppIcon(id, windowApp(window)) || Quickshell.iconPath("application-x-executable");
@@ -2326,9 +2321,6 @@ Item {
                     : tabletPanel.flightPhase ? 0
                     : Math.min(1, Math.abs(sheetOffset.x) / Math.max(1, tabletPanel.width * 0.22))
                 readonly property real transitionGap: 72 * transitionProgress
-                readonly property real largestAspect: root.windows.reduce((largest, window) => Math.max(largest, root.windowAspect(window)), 1)
-                readonly property real previewHeight: Math.max(1, Math.min(cellHeight - 2 * (portrait ? 7 : 10) - 30,
-                    (cellWidth - 2 * (portrait ? 7 : 10)) / largestAspect))
 
                 visible: tabletPanel.taskMode
                 Layout.fillWidth: true
@@ -2377,10 +2369,8 @@ Item {
 
                     function previewFrame() {
                         const inset = taskGrid.portrait ? 7 : 10;
-                        const previewHeight = taskGrid.previewHeight;
-                        const previewWidth = previewHeight * root.windowAspect(modelData);
-                        return card.mapToItem(tabletPanel.contentItem, (width - previewWidth) / 2, inset + 30,
-                            previewWidth, previewHeight);
+                        return card.mapToItem(tabletPanel.contentItem, inset, inset + 30,
+                            Math.max(1, width - 2 * inset), Math.max(1, height - 2 * inset - 30));
                     }
 
                     function open() {
@@ -2502,13 +2492,12 @@ Item {
                             WindowThumbnail {
                                 id: preview
                                 window: card.modelData
+                                crop: true
                                 opacity: (root.overviewWindow === card.modelData && tabletPanel.flightReady)
                                     || (tabletPanel.companionWindow === card.modelData && overviewPreview.item?.companionReady)
                                     || (tabletPanel.movingWindow === card.modelData && movePreview.item?.hasContent) ? 0 : 1
-                                Layout.alignment: Qt.AlignHCenter
-                                Layout.preferredWidth: taskGrid.previewHeight * root.windowAspect(card.modelData)
-                                Layout.preferredHeight: taskGrid.previewHeight
-                                Layout.maximumHeight: taskGrid.previewHeight
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
                                 radius: root.previewRadius
                                 color: "transparent"
 
@@ -2566,8 +2555,6 @@ Item {
                                     }
                                 }
                             }
-
-                            Item { Layout.fillHeight: true }
                         }
                     }
                 }
@@ -2818,6 +2805,7 @@ Item {
                     id: flightThumbnail
                     window: root.overviewWindow
                     color: "transparent"
+                    crop: true
                     opacity: !tabletPanel.flightReady ? 0.001
                         : tabletPanel.flightPhase === "minimize" ? 1 - Math.pow(tabletPanel.settleProgress, 5)
                         : 1
