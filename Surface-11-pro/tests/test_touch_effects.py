@@ -57,7 +57,7 @@ class Gestures(unittest.TestCase):
         self.assertEqual(self.move(0.35, now=0.8), [None]*3)
 
     def test_vertical_swipes_distinguish_bottom_edge_and_interior(self):
-        for start, end, action in ((0.99, 0.60, 'bottom'), (0.83, 0.50, 'launcher'),
+        for start, end, action in ((0.99, 0.60, 'bottom-overview'), (0.83, 0.50, 'launcher'),
                                    (0.50, 0.21, 'launcher'), (0.07, 0.40, 'notifications-top'),
                                    (0.43, 0.72, 'settings')):
             with self.subTest(action=action):
@@ -69,10 +69,13 @@ class Gestures(unittest.TestCase):
         for end_y, duration, action in (
             (0.90, 0.2, 'bottom'),
             (0.90, 0.7, 'bottom-overview'),
-            (0.74, 0.4, 'bottom'),
+            (0.74, 0.4, 'bottom-overview'),
             (0.74, 0.9, 'bottom-overview'),
             (0.67, 1.2, 'bottom-overview'),
-            (0.65, 1.2, 'bottom'),
+            (0.65, 1.2, 'bottom-overview'),
+            (0.48, 0.8, 'bottom-overview'),
+            (0.46, 0.8, 'bottom'),
+            (0.46, 1.5, 'bottom'),
             (0.97, 0.7, None),
         ):
             with self.subTest(end_y=end_y, duration=duration):

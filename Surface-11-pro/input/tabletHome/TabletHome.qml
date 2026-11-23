@@ -1424,6 +1424,10 @@ Item {
         property string flightPhase: ""
         property rect overviewStart
         property var overviewCard: null
+        property var companionWindow: null
+        property var companionCard: null
+        property rect companionStart
+        property real companionStartOpacity: 0
         property real dragProgress: 0
         property rect settleStart
         property rect settleTarget
@@ -1482,7 +1486,7 @@ Item {
             overviewMotion.restart();
         }
         readonly property bool flightReady: overviewPreview.item?.hasContent ?? false
-        readonly property real overviewOpacity: flightPhase === "drag" ? Math.min(1, Math.max(0, (dragProgress - 0.16) / 0.65))
+        readonly property real overviewOpacity: flightPhase === "drag" ? 0
             : flightPhase === "overview" ? settleFromOpacity + (1 - settleFromOpacity) * settleProgress
             : flightPhase ? settleFromOpacity * (1 - settleProgress) : 1
 
@@ -1526,6 +1530,8 @@ Item {
                 return;
             }
             settleStart = preview.bounds;
+            companionStart = preview.companionBounds;
+            companionStartOpacity = preview.companionOpacity;
             settleFromOpacity = overviewOpacity;
             settleFromBlur = backdropBlur;
             settleProgress = 0;
@@ -1543,6 +1549,8 @@ Item {
             openDeadline.stop();
             root.overviewWindow = null;
             overviewCard = null;
+            companionWindow = null;
+            companionCard = null;
             flightPhase = "";
         }
 
@@ -1581,9 +1589,17 @@ Item {
                         const index = root.windows.indexOf(root.overviewWindow);
                         taskGrid.forceLayout();
                         if (index >= 0) {
-                            taskGrid.positionViewAtIndex(index, GridView.Contain);
+                            taskGrid.positionViewAtIndex(index, GridView.Center);
                             taskGrid.forceLayout();
                             tabletPanel.overviewCard = taskGrid.itemAtIndex(index)?.previewItem ?? null;
+                            const next = index + 1 < taskGrid.count ? index + 1 : index - 1;
+                            if (next >= 0) {
+                                const window = root.windows[next];
+                                if (window?.wayland) {
+                                    tabletPanel.companionWindow = window;
+                                    tabletPanel.companionCard = taskGrid.itemAtIndex(next)?.previewItem ?? null;
+                                }
+                            }
                         }
                     });
                 } else {
@@ -1898,7 +1914,18 @@ Item {
                 cellWidth: workspaceMode ? Math.round(width * (portrait ? 0.83 : 0.64)) : width / columns
                 cellHeight: workspaceMode ? height : Math.floor(height / rows)
                 model: visible ? (workspaceMode ? [...root.workspaces, null] : root.windows) : []
-                boundsBehavior: Flickable.StopAtBounds
+                boundsBehavior: Flickable.DragAndOvershootBounds
+                boundsMovement: Flickable.FollowBounds
+                flickDeceleration: 1150
+                maximumFlickVelocity: 2400
+                rebound: Transition {
+                    NumberAnimation {
+                        properties: "x,y"
+                        duration: 330
+                        easing.type: Easing.OutBack
+                        easing.overshoot: 0.65
+                    }
+                }
                 snapMode: workspaceMode ? GridView.SnapOneRow : GridView.NoSnap
                 removeDisplaced: Transition {
                     NumberAnimation { properties: "x,y"; duration: 245; easing.type: Easing.OutCubic }
@@ -1977,6 +2004,7 @@ Item {
                         scale: 1 - 0.28 * removalProgress
                         transform: Translate {
                             x: !card.workspaceMode && tabletPanel.flightPhase && card.modelData !== root.overviewWindow
+                                && card.modelData !== tabletPanel.companionWindow
                                 ? -taskGrid.width * 0.22 * (1 - tabletPanel.overviewOpacity) : 0
                             y: card.displacement
                         }
@@ -2014,7 +2042,8 @@ Item {
 
                             ClippingRectangle {
                                 id: preview
-                                opacity: root.overviewWindow === card.modelData && !card.workspaceMode && tabletPanel.flightReady ? 0 : 1
+                                opacity: !card.workspaceMode && ((root.overviewWindow === card.modelData && tabletPanel.flightReady)
+                                    || (tabletPanel.companionWindow === card.modelData && overviewPreview.item?.companionReady)) ? 0 : 1
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 radius: 18
@@ -2142,6 +2171,47 @@ Item {
                     return tabletPanel.mixRect(tabletPanel.settleStart, tabletPanel.settleTarget, t);
                 }
 
+                readonly property bool companionReady: companionPreview.item?.hasContent ?? false
+                readonly property rect companionDestination: tabletPanel.companionCard
+                    ? tabletPanel.companionCard.mapToItem(overviewPreview, 0, 0,
+                        tabletPanel.companionCard.width, tabletPanel.companionCard.height)
+                    : tabletPanel.companionStart
+                readonly property rect companionBounds: {
+                    if (tabletPanel.flightPhase !== "drag") {
+                        const destination = tabletPanel.flightPhase === "overview" ? companionDestination : bounds;
+                        return tabletPanel.mixRect(tabletPanel.companionStart, destination, tabletPanel.settleProgress);
+                    }
+                    const front = tabletPanel.centeredBounds(origin, tabletPanel.dragProgress);
+                    const scale = 0.9;
+                    const width = front.width * scale;
+                    const height = front.height * scale;
+                    const offset = tabletPanel.width * 0.38 * tabletPanel.dragProgress;
+                    return Qt.rect(front.x + (front.width - width) / 2 + offset,
+                                   front.y + (front.height - height) / 2 + offset * 0.12,
+                                   width, height);
+                }
+                readonly property real companionOpacity: {
+                    if (tabletPanel.flightPhase === "drag")
+                        return Math.min(1, Math.max(0, (tabletPanel.dragProgress - 0.18) / 0.45));
+                    const target = tabletPanel.flightPhase === "overview" && tabletPanel.companionCard ? 1 : 0;
+                    return tabletPanel.companionStartOpacity + (target - tabletPanel.companionStartOpacity)
+                        * tabletPanel.settleProgress;
+                }
+
+                Loader {
+                    id: companionPreview
+                    active: !!tabletPanel.companionWindow
+                    sourceComponent: WindowThumbnail {
+                        window: tabletPanel.companionWindow
+                        opacity: !flight.hasContent || !hasContent ? 0.001 : Math.max(0.001, flight.companionOpacity)
+                        x: flight.companionBounds.x
+                        y: flight.companionBounds.y
+                        width: flight.companionBounds.width
+                        height: flight.companionBounds.height
+                        radius: 18 * flight.companionOpacity
+                    }
+                }
+
                 onHasContentChanged: tabletPanel.startOpenMotion()
 
                 WindowThumbnail {
@@ -2154,7 +2224,10 @@ Item {
                     y: flight.bounds.y
                     width: flight.bounds.width
                     height: flight.bounds.height
-                    radius: 18 * tabletPanel.overviewOpacity
+                    radius: 18 * (tabletPanel.flightPhase === "drag" ? tabletPanel.dragProgress
+                        : tabletPanel.flightPhase === "open" ? 1 - tabletPanel.settleProgress
+                        : tabletPanel.dragProgress + ((tabletPanel.flightPhase === "overview" ? 1 : 0)
+                            - tabletPanel.dragProgress) * tabletPanel.settleProgress)
                 }
             }
         }

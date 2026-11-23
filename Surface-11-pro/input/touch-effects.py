@@ -47,12 +47,14 @@ class Swipe:
                     dx, dy = last[0] - start[0], last[1] - start[1]
                     duration = now - self.started
                     lift = -dy
-                    fast = lift >= 0.42 * duration
-                    minimum_lift = 0.07 if fast else 0.055
+                    # Once the gesture has lasted long enough to enter Exposé,
+                    # only a deliberate long pull can turn it into a minimize.
+                    flick = duration < 0.24 and lift >= 0.42 * duration
+                    minimum_lift = 0.07 if flick else 0.055
                     if (start[1] >= 0.94 and lift >= minimum_lift
                             and (self.bottom_drag or lift >= 2 * abs(dx))):
                         self.bottom_drag = False
-                        return 'bottom' if fast or lift >= 1 / 3 else 'bottom-overview'
+                        return 'bottom' if flick or lift >= 0.52 else 'bottom-overview'
                     if self.bottom_drag:
                         self.cancel_bottom_drag()
                         return None
