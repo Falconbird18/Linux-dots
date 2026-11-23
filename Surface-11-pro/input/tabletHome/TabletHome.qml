@@ -1498,7 +1498,8 @@ Item {
             overviewStart = root.windowGeometry(root.overviewWindow);
             overviewMotion.restart();
         }
-        readonly property bool flightReady: overviewPreview.item?.hasContent ?? false
+        readonly property bool flightReady: !!overviewPreview.item?.hasContent && taskWallpaper.status !== Image.Loading
+        onFlightReadyChanged: startOpenMotion()
         readonly property real overviewOpacity: flightPhase === "drag" ? 0
             : flightPhase === "overview" ? settleFromOpacity + (1 - settleFromOpacity) * settleProgress
             : flightPhase ? settleFromOpacity * (1 - settleProgress) : 1
@@ -1633,23 +1634,14 @@ Item {
         }
 
         Item {
-            id: taskBackdrop
             anchors.fill: parent
             visible: tabletPanel.taskMode
-            property real wallpaperOpacity: taskWallpaper.status === Image.Ready ? 1 : 0
-            property real captureReveal: tabletPanel.flightReady ? 1 : 0
-            opacity: tabletPanel.flightPhase === "minimize" ? tabletPanel.backdropBlur * tabletPanel.minimizeCoverOpacity
-                : tabletPanel.flightPhase === "open" ? tabletPanel.backdropBlur
-                : tabletPanel.flightPhase ? tabletPanel.backdropBlur * captureReveal
+            // The captured preview and opaque wallpaper take over in the same frame.
+            opacity: tabletPanel.flightPhase === "drag" || tabletPanel.flightPhase === "overview"
+                ? (tabletPanel.flightReady ? 1 : 0)
+                : tabletPanel.flightPhase === "minimize" ? tabletPanel.minimizeCoverOpacity
+                : tabletPanel.flightPhase ? tabletPanel.backdropBlur
                 : root.panel === "overview" ? panelContent.sheetOpacity : 1
-
-            Behavior on wallpaperOpacity {
-                NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
-            }
-
-            Behavior on captureReveal {
-                NumberAnimation { duration: 105; easing.type: Easing.OutCubic }
-            }
 
             Image {
                 id: taskWallpaper
@@ -1665,16 +1657,16 @@ Item {
                 anchors.fill: parent
                 source: taskWallpaper
                 blurEnabled: true
-                blur: 0.64
+                blur: 0.52 + 0.12 * tabletPanel.backdropBlur
                 blurMax: 42
                 autoPaddingEnabled: false
-                opacity: taskBackdrop.wallpaperOpacity
+                visible: taskWallpaper.status === Image.Ready
             }
 
             Rectangle {
                 anchors.fill: parent
-                color: "#24ffffff"
-                opacity: taskBackdrop.wallpaperOpacity
+                color: taskWallpaper.status === Image.Ready ? "#24ffffff" : Theme.surface
+                visible: taskWallpaper.status !== Image.Loading
             }
         }
 
@@ -2027,8 +2019,8 @@ Item {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 radius: 18
-                                color: Theme.withAlpha(Theme.surfaceContainerHigh, 0.88)
-                                border.width: card.current ? 3 : 1
+                                color: card.workspaceMode ? Theme.withAlpha(Theme.surfaceContainerHigh, 0.88) : "transparent"
+                                border.width: !card.workspaceMode ? 0 : card.current ? 3 : 1
                                 border.color: card.current ? Theme.primary : Theme.withAlpha(Theme.outline, 0.5)
 
                                 GridLayout {
@@ -2043,6 +2035,7 @@ Item {
                                         WindowThumbnail {
                                             required property var modelData
                                             window: modelData
+                                            color: card.workspaceMode ? Theme.surfaceContainerHigh : "transparent"
                                             Layout.fillWidth: true
                                             Layout.fillHeight: true
                                             Layout.preferredWidth: 1
@@ -2178,7 +2171,8 @@ Item {
                     active: !!tabletPanel.companionWindow
                     sourceComponent: WindowThumbnail {
                         window: tabletPanel.companionWindow
-                        property real captureOpacity: flight.hasContent && hasContent ? 1 : 0
+                        color: "transparent"
+                        property real captureOpacity: tabletPanel.flightReady && hasContent ? 1 : 0
                         opacity: Math.max(0.001, captureOpacity * flight.companionOpacity)
                         Behavior on captureOpacity {
                             NumberAnimation { duration: 100; easing.type: Easing.OutCubic }
@@ -2191,12 +2185,11 @@ Item {
                     }
                 }
 
-                onHasContentChanged: tabletPanel.startOpenMotion()
-
                 WindowThumbnail {
                     id: flightThumbnail
                     window: root.overviewWindow
-                    opacity: !hasContent ? 0.001
+                    color: "transparent"
+                    opacity: !tabletPanel.flightReady ? 0.001
                         : tabletPanel.flightPhase === "minimize" ? 1 - Math.pow(tabletPanel.settleProgress, 5)
                         : 1
                     x: flight.bounds.x
