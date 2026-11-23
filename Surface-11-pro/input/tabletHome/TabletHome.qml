@@ -741,8 +741,36 @@ Item {
             savedPins = next;
     }
 
+    function existingAppWindow(app) {
+        const id = normalizeAppId(app.id);
+        const matches = windows.filter(window => {
+            const info = window.lastIpcObject;
+            return [window.wayland?.appId, info?.class, info?.initialClass].some(appId => {
+                if (!appId)
+                    return false;
+                const mappedId = Paths.moddedAppId(appId);
+                return normalizeAppId(appId) === id || normalizeAppId(mappedId) === id
+                    || normalizeAppId(DesktopEntries.heuristicLookup(mappedId)?.id) === id;
+            });
+        });
+        const visible = matches.filter(window => !isHidden(window));
+        const activeWorkspace = monitor?.activeWorkspace;
+        return visible.find(window => window.activated)
+            ?? visible.find(window => activeWorkspace && window.workspace?.id === activeWorkspace.id)
+            ?? visible[0] ?? matches[0] ?? null;
+    }
+
+    function normalizeAppId(id) {
+        return (id ?? "").toLowerCase().replace(/\.desktop$/, "");
+    }
+
     function launch(app) {
-        if (available && app)
+        if (!available || !app)
+            return;
+        const window = existingAppWindow(app);
+        if (window)
+            activateWindow(window);
+        else
             SessionService.launchDesktopEntry(app);
     }
 

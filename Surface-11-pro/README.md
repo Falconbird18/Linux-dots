@@ -71,7 +71,9 @@ The transparent tablet status strip shows the time on the left. Tap the
 Wi-Fi, Bluetooth, and volume indicators on the right to open Quick Settings.
 The strip hides when a window is open. The swipe-down gesture can still open
 Quick Settings. The app library opens to square category folders, with pinned
-apps first. Tap an icon to launch it or tap the folder to browse the rest.
+apps first. Tap a folder to browse the rest. Tapping an app icon switches to
+its open window on the workspace where it is running. A minimized window
+reopens on the current workspace. Apps without an open window start normally.
 Search covers every folder.
 
 The touch setup turns off Dux's Hyprland Matugen export to avoid a full
