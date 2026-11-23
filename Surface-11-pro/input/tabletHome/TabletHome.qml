@@ -2340,13 +2340,13 @@ Item {
                 readonly property int rows: portrait && tabletPanel.height >= 880 ? 3 : 2
                 readonly property real screenAspect: Math.max(1, tabletPanel.width) / Math.max(1, tabletPanel.height)
                 readonly property real cardInset: portrait ? 7 : 10
-                readonly property real previewHeight: Math.max(1, cellHeight - 2 * cardInset - 30)
-                readonly property real previewWidth: previewHeight * screenAspect
                 readonly property real normalPreviewHeight: Math.max(1, Math.floor(
                     (panelContent.height - overviewDock.implicitHeight - panelContent.spacing) / rows)
                     - 2 * cardInset - 30)
-                readonly property real workspacePreviewScale: root.workspaceMode ? 1
-                    : 1 + (workspaceStrip.desktopHeight / previewHeight - 1) * Math.min(1, tabletPanel.workspaceReveal * 2.4)
+                readonly property real previewHeight: root.workspaceMode ? workspaceStrip.desktopHeight
+                    : normalPreviewHeight + (workspaceStrip.desktopHeight - normalPreviewHeight)
+                        * Math.min(1, tabletPanel.workspaceReveal * 2.4)
+                readonly property real previewWidth: previewHeight * screenAspect
                 readonly property real sideInset: Math.max(0, (tabletPanel.width - panelContent.width) / 2)
                 readonly property real transitionProgress: tabletPanel.flightPhase === "overview" ? 1 - tabletPanel.overviewOpacity
                     : tabletPanel.flightPhase ? 0
@@ -2365,8 +2365,7 @@ Item {
                 clip: !tabletPanel.workspaceCommit
                 flow: root.workspaceMode ? GridView.FlowLeftToRight : GridView.FlowTopToBottom
                 cellWidth: previewWidth + 2 * cardInset
-                cellHeight: root.workspaceMode ? workspaceStrip.desktopHeight + 2 * cardInset + 30
-                    : Math.max(1, Math.floor(height / rows))
+                cellHeight: previewHeight + 2 * cardInset + 30
                 model: taskCards
                 layoutDirection: Qt.RightToLeft
                 verticalLayoutDirection: GridView.BottomToTop
@@ -2478,9 +2477,7 @@ Item {
                         readonly property real arrivalScale: arrivalFrame
                             ? Math.min(arrivalFrame.width / Math.max(1, frame.width), arrivalFrame.height / Math.max(1, frame.height)) : 1
 
-                        readonly property real workspaceScale: taskGrid.workspacePreviewScale
-                        scale: (1 - 0.28 * removalProgress) * edgeScale
-                            * (workspaceScale + (arrivalScale - workspaceScale) * arrival)
+                        scale: (1 - 0.28 * removalProgress) * edgeScale * (1 + (arrivalScale - 1) * arrival)
                         transform: Translate {
                             x: (cardSurface.inFlight ? 0
                                 : (taskGrid.width / 2 - cardSurface.cardCenter) * (1 - cardSurface.edgeScale)
@@ -2614,7 +2611,10 @@ Item {
 
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(overviewDock.implicitHeight, tabletPanel.workspaceStripHeight * tabletPanel.workspaceLayout)
+                // Reserve the visible part of the incoming strip before the mode switch.
+                Layout.preferredHeight: Math.max(overviewDock.implicitHeight,
+                    tabletPanel.workspaceStripHeight * tabletPanel.workspaceLayout,
+                    panelContent.y + panelContent.height - workspaceStrip.y)
                 Layout.leftMargin: -(tabletPanel.width - panelContent.width) / 2
                 Layout.rightMargin: -(tabletPanel.width - panelContent.width) / 2
                 visible: taskGrid.visible
