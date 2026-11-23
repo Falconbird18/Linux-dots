@@ -186,14 +186,16 @@ Item {
         return id ? DesktopEntries.heuristicLookup(id) : null;
     }
 
-    function fitWindowPreview(window, sourceSize, width, height) {
-        const size = window?.lastIpcObject?.size;
+    function windowPreviewWidth(window, sourceSize, containerWidth, height) {
+        const info = window?.lastIpcObject;
+        if (info?.fullscreen > 0)
+            return containerWidth;
+        const size = info?.size;
         const aspect = sourceSize.width > 0 && sourceSize.height > 0
             ? sourceSize.width / sourceSize.height
             : size?.[0] > 0 && size?.[1] > 0 ? size[0] / size[1]
-            : (tabletScreen?.width ?? 16) / Math.max(1, tabletScreen?.height ?? 10);
-        const fittedHeight = Math.min(Math.max(1, height), Math.max(1, width) / aspect);
-        return Qt.size(fittedHeight * aspect, fittedHeight);
+            : containerWidth / height;
+        return Math.min(containerWidth, height * aspect);
     }
 
     function windowIcon(window) {
@@ -2324,8 +2326,11 @@ Item {
                 id: taskGrid
 
                 readonly property bool portrait: tabletPanel.height > tabletPanel.width
-                readonly property int columns: portrait ? 2 : panelContent.width >= 860 ? 3 : 2
                 readonly property int rows: portrait && tabletPanel.height >= 880 ? 3 : 2
+                readonly property real screenAspect: Math.max(1, tabletPanel.width) / Math.max(1, tabletPanel.height)
+                readonly property real cardInset: portrait ? 7 : 10
+                readonly property real previewHeight: Math.max(1, cellHeight - 2 * cardInset - 30)
+                readonly property real previewWidth: previewHeight * screenAspect
                 readonly property real sideInset: Math.max(0, (tabletPanel.width - panelContent.width) / 2)
                 readonly property real transitionProgress: tabletPanel.flightPhase === "overview" ? 1 - tabletPanel.overviewOpacity
                     : tabletPanel.flightPhase ? 0
@@ -2343,8 +2348,9 @@ Item {
                 transform: Translate { x: -sheetOffset.x }
                 clip: !tabletPanel.workspaceCommit
                 flow: root.workspaceMode ? GridView.FlowLeftToRight : GridView.FlowTopToBottom
-                cellWidth: root.workspaceMode ? Math.floor(width / columns) : panelContent.width / columns
-                cellHeight: Math.max(1, Math.floor(height / rows))
+                cellWidth: previewWidth + 2 * cardInset
+                cellHeight: root.workspaceMode ? workspaceStrip.desktopHeight + 2 * cardInset + 30
+                    : Math.max(1, Math.floor(height / rows))
                 model: taskCards
                 layoutDirection: Qt.RightToLeft
                 verticalLayoutDirection: GridView.BottomToTop
@@ -2373,16 +2379,15 @@ Item {
                     required property var modelData
                     property real displacement: 0
                     property bool closing: false
-                    readonly property real inset: taskGrid.portrait ? 7 : 10
-                    readonly property size fittedPreview: root.fitWindowPreview(modelData, preview.captureSize,
-                        width - 2 * inset, height - 2 * inset - 30)
+                    readonly property real previewWidth: root.windowPreviewWidth(modelData, preview.captureSize,
+                        taskGrid.previewWidth, taskGrid.previewHeight)
                     width: taskGrid.cellWidth
                     height: taskGrid.cellHeight
                     z: closeSwipe.active || closing ? 2 : 1
 
                     function previewFrame() {
-                        return card.mapToItem(tabletPanel.contentItem, (width - fittedPreview.width) / 2, inset + 30,
-                            fittedPreview.width, fittedPreview.height);
+                        return card.mapToItem(tabletPanel.contentItem, (width - previewWidth) / 2, taskGrid.cardInset + 30,
+                            previewWidth, taskGrid.previewHeight);
                     }
 
                     function open() {
@@ -2433,7 +2438,7 @@ Item {
                     Item {
                         id: cardSurface
                         anchors.fill: parent
-                        anchors.margins: taskGrid.portrait ? 7 : 10
+                        anchors.margins: taskGrid.cardInset
                         readonly property real removalProgress: Math.min(1, -card.displacement / Math.max(1, card.height))
                         readonly property bool inFlight: !!tabletPanel.flightPhase
                             && (card.modelData === root.overviewWindow || card.modelData === tabletPanel.companionWindow)
@@ -2504,13 +2509,14 @@ Item {
                             WindowThumbnail {
                                 id: preview
                                 window: card.modelData
+                                crop: true
                                 opacity: (root.overviewWindow === card.modelData && tabletPanel.flightReady)
                                     || (tabletPanel.companionWindow === card.modelData && overviewPreview.item?.companionReady)
                                     || (tabletPanel.movingWindow === card.modelData && movePreview.item?.hasContent) ? 0 : 1
                                 Layout.alignment: Qt.AlignHCenter
-                                Layout.preferredWidth: card.fittedPreview.width
-                                Layout.preferredHeight: card.fittedPreview.height
-                                Layout.maximumHeight: card.fittedPreview.height
+                                Layout.preferredWidth: card.previewWidth
+                                Layout.preferredHeight: taskGrid.previewHeight
+                                Layout.maximumHeight: taskGrid.previewHeight
                                 radius: root.previewRadius
                                 color: "transparent"
 
@@ -2568,11 +2574,6 @@ Item {
                                     }
                                 }
                             }
-
-                            Item {
-                                Layout.fillHeight: true
-                                visible: card.fittedPreview.height + 1 < card.height - 2 * card.inset - 30
-                            }
                         }
                     }
                 }
@@ -2618,7 +2619,9 @@ Item {
                 anchors { left: parent.left; right: parent.right; leftMargin: 16; rightMargin: 16 }
                 y: parent.height - (height + 44) * tabletPanel.workspaceReveal
                 height: Math.max(1, tabletPanel.workspaceStripHeight - 18)
-                readonly property real tileWidth: Math.max(155, Math.min(width * 0.48, height * 1.46))
+                readonly property real labelHeight: 22
+                readonly property real desktopHeight: Math.max(1, Math.min(height - labelHeight - 3, width / taskGrid.screenAspect))
+                readonly property real tileWidth: desktopHeight * taskGrid.screenAspect
                 orientation: ListView.Horizontal
                 spacing: 12
                 clip: true
@@ -2652,7 +2655,8 @@ Item {
                         ClippingRectangle {
                             id: desktopPreview
                             Layout.fillWidth: true
-                            Layout.fillHeight: true
+                            Layout.preferredHeight: workspaceStrip.desktopHeight
+                            Layout.maximumHeight: workspaceStrip.desktopHeight
                             radius: 13
                             scale: workspaceTile.hovering ? 1.075 : 1
                             color: Theme.withAlpha(Theme.surfaceContainerHigh, 0.9)
@@ -2701,6 +2705,9 @@ Item {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             text: workspaceTile.modelData ? workspaceTile.modelData.name : qsTr("New workspace")
+                            Layout.preferredHeight: workspaceStrip.labelHeight
+                            Layout.maximumHeight: workspaceStrip.labelHeight
+                            verticalAlignment: Text.AlignVCenter
                             color: Theme.surfaceText
                             elide: Text.ElideRight
                             font.pixelSize: 13
@@ -2721,7 +2728,8 @@ Item {
                             Rectangle {
                                 id: insertedDesktop
                                 Layout.fillWidth: true
-                                Layout.fillHeight: true
+                                Layout.preferredHeight: workspaceStrip.desktopHeight
+                                Layout.maximumHeight: workspaceStrip.desktopHeight
                                 radius: 13
                                 color: Theme.withAlpha(Theme.surfaceContainerHigh, 0.75)
                                 border { width: 2; color: Theme.primary }
@@ -2730,6 +2738,9 @@ Item {
                             Text {
                                 Layout.fillWidth: true
                                 text: String(tabletPanel.insertionTarget)
+                                Layout.preferredHeight: workspaceStrip.labelHeight
+                                Layout.maximumHeight: workspaceStrip.labelHeight
+                                verticalAlignment: Text.AlignVCenter
                                 horizontalAlignment: Text.AlignHCenter
                                 color: Theme.surfaceText
                                 font.pixelSize: 13
@@ -2822,6 +2833,7 @@ Item {
                     id: flightThumbnail
                     window: root.overviewWindow
                     color: "transparent"
+                    crop: true
                     opacity: !tabletPanel.flightReady ? 0.001
                         : tabletPanel.flightPhase === "minimize" ? 1 - Math.pow(tabletPanel.settleProgress, 5)
                         : 1
