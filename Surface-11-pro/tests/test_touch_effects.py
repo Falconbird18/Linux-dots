@@ -56,13 +56,17 @@ class Gestures(unittest.TestCase):
         self.event('down', 2, now=0.5)
         self.assertEqual(self.move(0.35, now=0.8), [None]*3)
 
-    def test_vertical_swipes_distinguish_bottom_edge_and_interior(self):
-        for start, end, action in ((0.99, 0.60, 'bottom-overview'), (0.83, 0.50, 'launcher'),
-                                   (0.50, 0.21, 'launcher'), (0.07, 0.40, 'notifications-top'),
-                                   (0.43, 0.72, 'settings')):
-            with self.subTest(action=action):
-                self.event('down', 0, y=start)
-                self.assertIsNone(self.event('move', 0, y=end, now=0.3))
+    def test_only_center_downward_swipe_opens_launcher(self):
+        for x, start, end, action in (
+            (0.50, 0.99, 0.60, 'bottom-overview'),
+            (0.50, 0.83, 0.50, None),
+            (0.50, 0.50, 0.21, None),
+            (0.50, 0.43, 0.72, 'launcher'),
+            (0.20, 0.43, 0.72, None),
+        ):
+            with self.subTest(x=x, start=start, end=end):
+                self.event('down', 0, x=x, y=start)
+                self.assertIsNone(self.event('move', 0, x=x, y=end, now=0.3))
                 self.assertEqual(self.event('up', 0, now=0.4), action)
 
     def test_bottom_swipe_uses_speed_and_distance(self):
@@ -106,13 +110,18 @@ class Gestures(unittest.TestCase):
                 self.assertIsNone(self.event(ending, 1 if ending == 'down' else 0, now=0.5))
                 self.assertIsNone(distances[-1])
 
-    def test_top_right_opens_settings_and_bottom_edge_switches_workspaces(self):
+    def test_edge_gestures_require_intentional_start_zones(self):
         for x, y, end_x, end_y, action in (
-            (0.86, 0.04, 0.85, 0.30, 'settings-top'),
-            (0.5, 0.04, 0.51, 0.30, 'notifications-top'),
-            (0.65, 0.97, 0.31, 0.95, 'workspace-next'),
-            (0.35, 0.97, 0.69, 0.95, 'workspace-previous'),
-            (0.65, 0.90, 0.31, 0.88, None),
+            (0.86, 0.04, 0.85, 0.30, None),
+            (0.50, 0.04, 0.51, 0.30, 'notifications-top'),
+            (0.50, 0.10, 0.51, 0.30, None),
+            (0.98, 0.50, 0.72, 0.51, 'settings-edge'),
+            (0.89, 0.50, 0.63, 0.51, None),
+            (0.98, 0.22, 0.72, 0.23, None),
+            (0.65, 0.98, 0.31, 0.96, 'workspace-next'),
+            (0.35, 0.98, 0.69, 0.96, 'workspace-previous'),
+            (0.65, 0.95, 0.31, 0.94, None),
+            (0.65, 0.98, 0.52, 0.97, None),
         ):
             with self.subTest(action=action):
                 self.event('down', 0, x=x, y=y)

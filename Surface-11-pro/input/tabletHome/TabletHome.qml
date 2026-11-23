@@ -21,7 +21,6 @@ Item {
     property bool editing: false
     property bool library: false
     property string panel: ""
-    property string openFolder: ""
     property var hiddenOrigins: ({})
     property var chromeSnapshot: null
     property bool chromeReady: false
@@ -119,30 +118,9 @@ Item {
         });
     }
 
-    readonly property var folders: {
-        const groups = [
-            { id: "connect", name: qsTr("Internet & chat"), categories: ["Network", "Chat", "Email", "WebBrowser"] },
-            { id: "create", name: qsTr("Creative"), categories: ["Graphics", "Photography", "AudioVideoEditing"] },
-            { id: "media", name: qsTr("Music & video"), categories: ["AudioVideo", "Audio", "Video", "Music"] },
-            { id: "work", name: qsTr("Productivity"), categories: ["Office", "Calendar", "TextEditor"] },
-            { id: "develop", name: qsTr("Development"), categories: ["Development", "IDE"] },
-            { id: "learn", name: qsTr("Education"), categories: ["Education", "Science"] },
-            { id: "games", name: qsTr("Games"), categories: ["Game"] },
-            { id: "tools", name: qsTr("Utilities"), categories: ["Settings", "System", "Utility"] },
-            { id: "other", name: qsTr("Other"), categories: [] }
-        ];
-        for (const group of groups)
-            group.apps = [];
-        for (const app of apps) {
-            const categories = app.categories ?? DesktopEntries.byId(app.id)?.categories ?? [];
-            const group = groups.find(group => group.categories.some(category => categories.includes(category)));
-            (group ?? groups[groups.length - 1]).apps.push(app);
-        }
-        const pinned = { id: "pinned", name: qsTr("Pinned"), apps: dockApps };
-        return [pinned, ...groups].filter(group => group.apps.length);
-    }
-    readonly property var activeFolder: folders.find(folder => folder.id === openFolder) ?? null
-    readonly property bool browsingFolders: panel === "launcher" && !openFolder && !query.trim()
+    readonly property var recentApps: AppUsageHistoryData.getRankedApps()
+        .sort((a, b) => b.lastUsed - a.lastUsed)
+        .map(entry => byId[entry.id]).filter(Boolean)
     readonly property bool hasForegroundApp: available && surfaceWindow() !== null
     readonly property var keyboardPalette: ({
         surface: Theme.surface.toString(),
@@ -551,7 +529,6 @@ Item {
             Qt.inputMethod.hide();
         panel = "";
         overviewWindow = null;
-        openFolder = "";
         query = "";
     }
 
@@ -559,11 +536,23 @@ Item {
         if (!available || editing || dragSource !== "")
             return;
         if (action === "notifications-top") {
-            openNotifications();
+            quickSettingsOpen.stop();
+            if (notificationsOpen.running || PopoutService.notificationCenterPopout?.shouldBeVisible) {
+                notificationsOpen.stop();
+                PopoutService.closeNotificationCenter();
+            } else {
+                openNotifications();
+            }
             return;
         }
-        if (action === "settings-top") {
-            openQuickSettings();
+        if (action === "settings-edge") {
+            notificationsOpen.stop();
+            if (quickSettingsOpen.running || PopoutService.controlCenterPopout?.shouldBeVisible) {
+                quickSettingsOpen.stop();
+                PopoutService.closeControlCenter();
+            } else {
+                openQuickSettings();
+            }
             return;
         }
         if (action === "workspace-next" || action === "workspace-previous") {
@@ -573,6 +562,16 @@ Item {
         const bottom = action === "bottom" || action === "bottom-overview";
         if (bottom && tabletPanel.flightPhase === "drag") {
             tabletPanel.settleFlight(action === "bottom" ? "minimize" : "overview");
+            return;
+        }
+        if (action === "launcher") {
+            if (panel === "launcher")
+                tabletPanel.dismissAnimated();
+            else if (!panel && !hasForegroundApp && !ToplevelManager.activeToplevel?.screens?.includes(tabletScreen)) {
+                PopoutService.closeNotificationCenter();
+                PopoutService.closeControlCenter();
+                panel = "launcher";
+            }
             return;
         }
         if (panel) {
@@ -595,12 +594,6 @@ Item {
             } else {
                 panel = "overview";
             }
-        } else if (action === "settings" && !window) {
-            openQuickSettings();
-        } else if ((action === "launcher" || action === "launcher-lower") && !window
-                   && monitor?.activeWorkspace
-                   && !ToplevelManager.activeToplevel?.screens?.includes(tabletScreen)) {
-            panel = "launcher";
         }
     }
 
@@ -767,6 +760,7 @@ Item {
     function launch(app) {
         if (!available || !app)
             return;
+        AppUsageHistoryData.addAppUsage(app);
         const window = existingAppWindow(app);
         if (window)
             activateWindow(window);
@@ -1389,20 +1383,30 @@ Item {
         WlrLayershell.namespace: "surface11-tablet-navigation"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
-        Button {
-            anchors.fill: parent
+        mask: Region { item: workspaceHandle }
+
+        Item {
+            id: workspaceHandle
+            anchors.centerIn: parent
+            width: 72
+            height: 24
+            Accessible.role: Accessible.Button
             Accessible.name: qsTr("Workspaces")
-            Accessible.description: qsTr("Tap to browse. Swipe sideways along the bottom edge to switch.")
-            onClicked: root.openWorkspaces()
-            background: Item {
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: 64
-                    height: 6
-                    radius: 3
-                    color: Theme.surfaceText
-                    border.color: Theme.outline
-                }
+            Accessible.description: qsTr("Touch and hold to browse workspaces")
+            Accessible.onPressAction: root.openWorkspaces()
+
+            TapHandler {
+                gesturePolicy: TapHandler.DragThreshold
+                onLongPressed: root.openWorkspaces()
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 64
+                height: 6
+                radius: 3
+                color: Theme.surfaceText
+                border.color: Theme.outline
             }
         }
     }
@@ -1419,7 +1423,7 @@ Item {
         exclusiveZone: 0
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "surface11-tablet-panel"
-        WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+        WlrLayershell.keyboardFocus: root.panel === "launcher" ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
 
         property string flightPhase: ""
         property rect overviewStart
@@ -1547,6 +1551,7 @@ Item {
         function clearFlight() {
             overviewMotion.stop();
             openDeadline.stop();
+            minimizeHandoff.stop();
             root.overviewWindow = null;
             overviewCard = null;
             companionWindow = null;
@@ -1606,6 +1611,12 @@ Item {
                     tabletPanel.clearFlight();
                     if (root.panel)
                         enter.restart();
+                    if (root.panel === "launcher") {
+                        Qt.callLater(() => {
+                            if (root.panel === "launcher")
+                                drawerSearch.forceActiveFocus();
+                        });
+                    }
                 }
             }
         }
@@ -1613,7 +1624,7 @@ Item {
         Item {
             anchors.fill: parent
             visible: tabletPanel.taskMode
-            opacity: tabletPanel.flightPhase === "open" ? 1
+            opacity: tabletPanel.flightPhase === "open" || minimizeHandoff.running ? 1
                 : tabletPanel.flightPhase ? (tabletPanel.flightReady
                     && (tabletPanel.dragProgress > 0 || tabletPanel.flightPhase !== "drag") ? 1 : 0)
                 : root.panel === "overview" ? panelContent.sheetOpacity : 1
@@ -1713,41 +1724,34 @@ Item {
                 Keys.onEscapePressed: tabletPanel.dismissAnimated()
             }
 
-            RowLayout {
+            ColumnLayout {
+                id: launcher
+                readonly property int iconsPerRow: Math.max(3, Math.min(6, Math.floor(width / 98)))
                 visible: root.panel === "launcher"
                 Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: Math.min(panelContent.width, 730)
-                spacing: 10
-
-                TabletIconButton {
-                    opacity: root.openFolder ? 1 : 0
-                    enabled: !!root.openFolder
-                    iconName: "arrow_back"
-                    Accessible.name: qsTr("Back to folders")
-                    onClicked: {
-                        root.openFolder = "";
-                        root.query = "";
-                    }
-                }
+                Layout.preferredWidth: Math.min(panelContent.width, 690)
+                Layout.fillHeight: true
+                spacing: 8
 
                 TextField {
                     id: drawerSearch
-
                     Layout.fillWidth: true
                     Layout.preferredHeight: 56
                     text: root.query
-                    placeholderText: qsTr("Search App Library")
+                    placeholderText: qsTr("Search apps")
                     Accessible.name: placeholderText
                     color: Theme.surfaceText
                     placeholderTextColor: Theme.surfaceVariantText
                     leftPadding: 52
                     rightPadding: 22
                     onTextEdited: root.query = text
-                    Keys.onEscapePressed: tabletPanel.dismissAnimated()
-                    onVisibleChanged: {
-                        if (!visible)
-                            focus = false;
+                    onAccepted: {
+                        if (root.query.trim() && root.libraryApps.length) {
+                            root.dismissPanel();
+                            root.launch(root.libraryApps[0]);
+                        }
                     }
+                    Keys.onEscapePressed: tabletPanel.dismissAnimated()
 
                     background: Rectangle {
                         radius: height / 2
@@ -1761,140 +1765,91 @@ Item {
                     }
                 }
 
-                TabletIconButton {
-                    iconName: "close"
-                    Accessible.name: qsTr("Close")
-                    onClicked: tabletPanel.dismissAnimated()
-                }
-            }
+                Repeater {
+                    model: 2
 
-            GridView {
-                id: folderGrid
+                    RowLayout {
+                        id: recentRow
+                        required property int index
+                        readonly property int start: index * launcher.iconsPerRow
+                        visible: !root.query.trim() && root.recentApps.length > start
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 7
 
-                visible: root.browsingFolders
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                readonly property int columns: Math.max(1, Math.min(4, Math.floor(width / 188)))
-                cellWidth: width / columns
-                readonly property real squareSize: Math.min(218, cellWidth - 24)
-                cellHeight: squareSize + 48
-                model: visible ? root.folders : []
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
+                        Repeater {
+                            model: recentRow.visible
+                                ? root.recentApps.slice(recentRow.start, recentRow.start + launcher.iconsPerRow) : []
 
-                delegate: Item {
-                    id: folderCell
-
-                    required property var modelData
-                    required property int index
-                    width: folderGrid.cellWidth
-                    height: folderGrid.cellHeight
-
-                    Button {
-                        id: folderCard
-
-                        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 8 }
-                        width: folderGrid.squareSize
-                        height: width
-                        padding: 0
-                        scale: down ? 0.96 : 1
-                        Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                        Accessible.name: folderCell.modelData.name
-                        onClicked: root.openFolder = folderCell.modelData.id
-
-                        background: Rectangle {
-                            radius: folderCard.down ? 22 : 32
-                            color: folderCell.index % 3 === 0 ? Theme.primaryContainer
-                                 : folderCell.index % 3 === 1 ? Theme.secondaryContainer : Theme.tertiaryContainer
-                            border.color: Theme.withAlpha(Theme.outline, 0.36)
-                            Behavior on radius { NumberAnimation { duration: 130 } }
-                        }
-
-                        contentItem: Item {
-                            Grid {
-                                id: previews
-                                readonly property real tileSize: Math.min(84, (folderCard.width - 40) / 2)
-                                anchors.centerIn: parent
-                                columns: 2
-                                spacing: 8
-
-                                Repeater {
-                                    model: 4
-                                    delegate: Item {
-                                        id: previewSlot
-                                        required property int index
-                                        readonly property bool more: index === 3 && folderCell.modelData.apps.length > 4
-                                        readonly property var app: folderCell.modelData.apps[index] ?? null
-                                        width: previews.tileSize
-                                        height: width
-
-                                        TabletAppTile {
-                                            visible: !previewSlot.more && !!previewSlot.app
-                                            anchors.fill: parent
-                                            compact: true
-                                            app: previewSlot.app
-                                            onClicked: {
-                                                root.dismissPanel();
-                                                root.launch(app);
-                                            }
-                                        }
-
-                                        TabletIconButton {
-                                            visible: previewSlot.more
-                                            anchors.centerIn: parent
-                                            iconName: "apps"
-                                            Accessible.name: qsTr("Open %1").arg(folderCell.modelData.name)
-                                            onClicked: root.openFolder = folderCell.modelData.id
-                                        }
-                                    }
+                            TabletAppTile {
+                                required property var modelData
+                                Layout.preferredWidth: Math.floor(launcher.width / launcher.iconsPerRow) - 7
+                                Layout.preferredHeight: 96
+                                app: modelData
+                                onClicked: {
+                                    root.dismissPanel();
+                                    root.launch(modelData);
                                 }
                             }
                         }
                     }
+                }
+
+                Item {
+                    visible: !root.query.trim()
+                    Layout.fillHeight: true
+                }
+
+                ListView {
+                    id: searchResults
+                    visible: !!root.query.trim()
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 4
+                    model: visible ? root.libraryApps : []
+                    onModelChanged: positionViewAtBeginning()
+
+                    delegate: Button {
+                        id: result
+                        required property var modelData
+                        width: searchResults.width
+                        height: 54
+                        Accessible.name: modelData.name
+
+                        background: Rectangle {
+                            radius: 14
+                            color: result.down || result.visualFocus ? Theme.surfaceContainerHighest : Theme.surfaceContainer
+                        }
+
+                        contentItem: RowLayout {
+                            spacing: 12
+                            Image {
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                fillMode: Image.PreserveAspectFit
+                                source: Paths.getAppIcon(result.modelData.id, result.modelData)
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: result.modelData.name
+                                color: Theme.surfaceText
+                                elide: Text.ElideRight
+                                font.pixelSize: 17
+                            }
+                        }
+
+                        onClicked: {
+                            root.dismissPanel();
+                            root.launch(modelData);
+                        }
+                    }
 
                     Text {
-                        anchors { top: folderCard.bottom; topMargin: 9; horizontalCenter: parent.horizontalCenter }
-                        width: folderCard.width
-                        text: folderCell.modelData.name
-                        elide: Text.ElideRight
-                        horizontalAlignment: Text.AlignHCenter
-                        font.pixelSize: 15
-                        font.weight: Font.DemiBold
+                        anchors.centerIn: parent
+                        visible: searchResults.count === 0
+                        text: qsTr("No matching apps")
                         color: Theme.surfaceText
                     }
-                }
-            }
-
-            GridView {
-                id: drawer
-
-                visible: root.panel === "launcher" && !root.browsingFolders
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                cellWidth: width / Math.max(1, Math.floor(width / 130))
-                cellHeight: 116
-                model: visible ? (root.query.trim() ? root.libraryApps : root.activeFolder?.apps ?? []) : []
-                onModelChanged: positionViewAtBeginning()
-                ScrollBar.vertical: ScrollBar {}
-
-                delegate: TabletAppTile {
-                    required property var modelData
-                    width: drawer.cellWidth
-                    height: drawer.cellHeight
-                    app: modelData
-                    onClicked: {
-                        root.dismissPanel();
-                        root.launch(modelData);
-                    }
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    visible: drawer.count === 0
-                    text: qsTr("No matching apps")
-                    color: Theme.surfaceText
                 }
             }
 
@@ -2186,7 +2141,7 @@ Item {
                     const width = front.width * scale;
                     const height = front.height * scale;
                     const offset = tabletPanel.width * 0.38 * tabletPanel.dragProgress;
-                    return Qt.rect(front.x + (front.width - width) / 2 + offset,
+                    return Qt.rect(front.x + (front.width - width) / 2 - offset,
                                    front.y + (front.height - height) / 2 + offset * 0.12,
                                    width, height);
                 }
@@ -2238,6 +2193,22 @@ Item {
             onTriggered: root.dismissPanel()
         }
 
+        Timer {
+            id: minimizeHandoff
+            interval: 350
+            onTriggered: root.dismissPanel()
+        }
+
+        Connections {
+            target: root.overviewWindow
+            function onWorkspaceChanged() {
+                if (minimizeHandoff.running && root.overviewWindow && root.isHidden(root.overviewWindow)) {
+                    minimizeHandoff.interval = 34;
+                    minimizeHandoff.restart();
+                }
+            }
+        }
+
         NumberAnimation {
             id: overviewMotion
             target: tabletPanel
@@ -2248,11 +2219,15 @@ Item {
             easing.type: Easing.OutCubic
             onFinished: {
                 const phase = tabletPanel.flightPhase;
-                if (phase === "minimize" && root.overviewWindow)
+                if (phase === "minimize" && root.overviewWindow) {
+                    minimizeHandoff.interval = 350;
+                    minimizeHandoff.start();
                     root.hideWindow(root.overviewWindow);
-                tabletPanel.clearFlight();
-                if (phase !== "overview")
+                } else if (phase === "overview") {
+                    tabletPanel.clearFlight();
+                } else {
                     root.dismissPanel();
+                }
             }
         }
     }

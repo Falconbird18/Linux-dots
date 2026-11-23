@@ -60,14 +60,17 @@ class Swipe:
                         return None
                     if duration > 0.55:
                         return None
-                    if start[1] >= 0.94 and abs(dx) >= 0.11 and abs(dx) >= 2 * abs(dy):
-                        return 'workspace-next' if dx < 0 else 'workspace-previous'
-                    if abs(dy) >= 0.16 and abs(dy) >= 2 * abs(dx):
-                        if dy > 0:
-                            if start[1] <= 0.12:
-                                return 'settings-top' if start[0] >= 0.76 else 'notifications-top'
-                            return 'settings'
-                        return 'launcher'
+                    x, y = start
+                    if abs(dx) >= 2 * abs(dy):
+                        if y >= 0.97 and abs(dx) >= 0.18:
+                            return 'workspace-next' if dx < 0 else 'workspace-previous'
+                        if x >= 0.94 and 0.35 <= y <= 0.65 and dx <= -0.16:
+                            return 'settings-edge'
+                    if dy >= 0.16 and dy >= 2 * abs(dx) and 0.32 <= x <= 0.68:
+                        if y <= 0.06:
+                            return 'notifications-top'
+                        if 0.27 <= y <= 0.67:
+                            return 'launcher'
                 self.cancel_bottom_drag()
         elif kind == 'move' and key in self.points:
             self.points[key] = (event['x'], event['y'])

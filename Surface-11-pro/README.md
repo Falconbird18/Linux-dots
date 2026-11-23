@@ -69,12 +69,12 @@ keyboard. To opt out of the new desktop keyboard, set
 
 The transparent tablet status strip shows the time on the left. Tap the
 Wi-Fi, Bluetooth, and volume indicators on the right to open Quick Settings.
-The strip hides when a window is open. The swipe-down gesture can still open
-Quick Settings. The app library opens to square category folders, with pinned
-apps first. Tap a folder to browse the rest. Tapping an app icon switches to
-its open window on the workspace where it is running. A minimized window
-reopens on the current workspace. Apps without an open window start normally.
-Search covers every folder.
+The strip hides when a window is open. Pull in from the middle of the right
+edge to open Quick Settings. The app launcher opens with its search field
+focused and shows up to two rows of recently used apps. Search covers every
+installed app. Tapping an app icon focuses its existing window on the
+workspace where it is running. A minimized window reopens on the current
+workspace. Apps without an open window start normally.
 
 The touch setup turns off Dux's Hyprland Matugen export to avoid a full
 compositor config reload on every wallpaper change. The shell and its keyboard
@@ -89,14 +89,14 @@ home-screen apps move to later pages and existing pins fill the remaining slots.
 
 | Gesture | Action |
 | --- | --- |
-| Swipe up on the desktop, starting above the bottom edge | Open the searchable app drawer |
+| Swipe down from the middle of the desktop | Open the searchable app drawer |
 | Pull down from the top center | Open Notifications |
-| Pull down from the top right | Open Dux Quick Settings |
+| Swipe inward from the middle of the right edge | Open Dux Quick Settings |
 | Flick up from the bottom edge or pull past halfway up the screen | Minimize the current window |
 | Swipe up deliberately from the bottom edge and release before halfway | The window follows your finger and settles into its Exposé card on release |
 | Swipe up from the very bottom on the desktop | Open Exposé |
 | Swipe a window card up | Close that window |
-| Tap the bottom handle | Browse workspace previews or create a workspace |
+| Touch and hold the bottom handle | Browse workspace previews or create a workspace |
 | Swipe sideways along the bottom edge | Switch to the neighboring workspace |
 
 Exposé shows a grid of windows over the wallpaper. Tap a card to expand its window back onto the screen. Swipe up on a card to close it. The workspace picker shows one large preview at a time. Swipe to
