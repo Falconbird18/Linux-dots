@@ -1533,8 +1533,11 @@ Item {
         property int pendingMoveWorkspace: -1
         property bool moveSettling: false
         property point movePointer
+        property point moveStartPoint
+        property real moveTravel: 1
         property point moveOffset
         property rect moveOrigin
+        property rect moveRestingFrame
         property rect moveFrom
         property rect moveTarget
         property real moveProgress: 0
@@ -1635,7 +1638,8 @@ Item {
             for (let i = 0; activeId !== undefined && i < taskGrid.count; i++) {
                 const card = taskGrid.itemAtIndex(i);
                 if (card?.modelData?.workspace?.id === activeId)
-                    frames[card.modelData.address] = card.previewFrame();
+                    frames[card.modelData.address] = card.previewItem.mapToItem(tabletPanel.contentItem,
+                        0, 0, card.previewItem.width, card.previewItem.height);
             }
             priorWorkspaceFrames = frames;
             workspaceReflowMotion.stop();
@@ -1675,6 +1679,13 @@ Item {
             taskGrid.cancelFlick();
             workspaceStrip.cancelFlick();
             moveOrigin = preview.mapToItem(tabletPanel.contentItem, 0, 0, preview.width, preview.height);
+            const restingWidth = moveOrigin.width / preview.scale;
+            const restingHeight = moveOrigin.height / preview.scale;
+            moveRestingFrame = Qt.rect(moveOrigin.x + (moveOrigin.width - restingWidth) / 2,
+                moveOrigin.y + (moveOrigin.height - restingHeight) / 2, restingWidth, restingHeight);
+            moveStartPoint = point;
+            const stripTop = workspaceStrip.mapToItem(tabletPanel.contentItem, 0, 0).y;
+            moveTravel = Math.max(48, stripTop - point.y);
             moveOffset = Qt.point(moveOrigin.x + moveOrigin.width / 2 - point.x,
                                   moveOrigin.y + moveOrigin.height / 2 - point.y);
             movePointer = point;
@@ -1801,7 +1812,7 @@ Item {
                 dropWorkspace = null;
                 insertionAfter = -1;
                 insertionTarget = -1;
-                moveTarget = moveOrigin;
+                moveTarget = moveRestingFrame;
             }
             moveFrom = movePreview.item?.dragBounds ?? moveOrigin;
             moveProgress = 0;
@@ -2331,6 +2342,11 @@ Item {
                 readonly property real cardInset: portrait ? 7 : 10
                 readonly property real previewHeight: Math.max(1, cellHeight - 2 * cardInset - 30)
                 readonly property real previewWidth: previewHeight * screenAspect
+                readonly property real normalPreviewHeight: Math.max(1, Math.floor(
+                    (panelContent.height - overviewDock.implicitHeight - panelContent.spacing) / rows)
+                    - 2 * cardInset - 30)
+                readonly property real workspacePreviewScale: root.workspaceMode ? 1
+                    : 1 + (workspaceStrip.desktopHeight / previewHeight - 1) * Math.min(1, tabletPanel.workspaceReveal * 2.4)
                 readonly property real sideInset: Math.max(0, (tabletPanel.width - panelContent.width) / 2)
                 readonly property real transitionProgress: tabletPanel.flightPhase === "overview" ? 1 - tabletPanel.overviewOpacity
                     : tabletPanel.flightPhase ? 0
@@ -2462,7 +2478,9 @@ Item {
                         readonly property real arrivalScale: arrivalFrame
                             ? Math.min(arrivalFrame.width / Math.max(1, frame.width), arrivalFrame.height / Math.max(1, frame.height)) : 1
 
-                        scale: (1 - 0.28 * removalProgress) * edgeScale * (1 + (arrivalScale - 1) * arrival)
+                        readonly property real workspaceScale: taskGrid.workspacePreviewScale
+                        scale: (1 - 0.28 * removalProgress) * edgeScale
+                            * (workspaceScale + (arrivalScale - workspaceScale) * arrival)
                         transform: Translate {
                             x: (cardSurface.inFlight ? 0
                                 : (taskGrid.width / 2 - cardSurface.cardCenter) * (1 - cardSurface.edgeScale)
@@ -2519,6 +2537,11 @@ Item {
                                 Layout.maximumHeight: taskGrid.previewHeight
                                 radius: root.previewRadius
                                 color: "transparent"
+                                scale: root.workspaceMode && moveArea.pressed
+                                    && (!tabletPanel.movingWindow || tabletPanel.movingWindow === card.modelData) ? 1.075 : 1
+                                Behavior on scale {
+                                    NumberAnimation { duration: 145; easing.type: Easing.OutCubic }
+                                }
 
                                 TapHandler {
                                     enabled: !root.workspaceMode
@@ -2600,7 +2623,7 @@ Item {
                     id: overviewDock
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
-                    opacity: 1 - tabletPanel.workspaceReveal
+                    opacity: Math.pow(Math.max(0, 1 - 2.8 * tabletPanel.workspaceReveal), 2)
                     visible: opacity > 0
                     enabled: !root.workspaceMode
                     availableWidth: panelContent.width
@@ -2618,9 +2641,10 @@ Item {
                 id: workspaceStrip
                 anchors { left: parent.left; right: parent.right; leftMargin: 16; rightMargin: 16 }
                 y: parent.height - (height + 44) * tabletPanel.workspaceReveal
-                height: Math.max(1, tabletPanel.workspaceStripHeight - 18)
+                height: desktopHeight + labelHeight + 3
                 readonly property real labelHeight: 22
-                readonly property real desktopHeight: Math.max(1, Math.min(height - labelHeight - 3, width / taskGrid.screenAspect))
+                readonly property real desktopHeight: Math.max(1, Math.min(tabletPanel.workspaceStripHeight - 18 - labelHeight - 3,
+                    width / taskGrid.screenAspect, taskGrid.normalPreviewHeight * 0.96))
                 readonly property real tileWidth: desktopHeight * taskGrid.screenAspect
                 orientation: ListView.Horizontal
                 spacing: 12
@@ -2861,14 +2885,16 @@ Item {
                 color: "transparent"
                 readonly property real dragCenterX: tabletPanel.movePointer.x + tabletPanel.moveOffset.x
                 readonly property real dragCenterY: tabletPanel.movePointer.y + tabletPanel.moveOffset.y
-                readonly property var hoverPreview: {
-                    const position = tabletPanel.movePointer;
-                    const target = tabletPanel.dropWorkspace;
-                    const slot = tabletPanel.insertionAfter;
-                    return tabletPanel.dropPreviewItem();
-                }
-                property real dragWidth: hoverPreview?.width ?? tabletPanel.moveOrigin.width * 0.90
-                property real dragHeight: hoverPreview?.height ?? tabletPanel.moveOrigin.height * 0.90
+                readonly property real dragDistance: Math.hypot(tabletPanel.movePointer.x - tabletPanel.moveStartPoint.x,
+                    tabletPanel.movePointer.y - tabletPanel.moveStartPoint.y)
+                readonly property real dragProgress: tabletPanel.dropWorkspace || tabletPanel.insertionAfter >= 0 ? 1
+                    : Math.min(1, dragDistance / tabletPanel.moveTravel)
+                readonly property real destinationScale: 0.75 * Math.min(1,
+                    workspaceStrip.desktopHeight / Math.max(1, tabletPanel.moveOrigin.height),
+                    workspaceStrip.tileWidth / Math.max(1, tabletPanel.moveOrigin.width))
+                property real dragScale: 1 + (destinationScale - 1) * dragProgress
+                readonly property real dragWidth: tabletPanel.moveOrigin.width * dragScale
+                readonly property real dragHeight: tabletPanel.moveOrigin.height * dragScale
                 property real followX: dragCenterX
                 property real followY: dragCenterY
                 readonly property rect dragBounds: Qt.rect(followX - dragWidth / 2, followY - dragHeight / 2,
@@ -2883,11 +2909,8 @@ Item {
                 Behavior on followY {
                     NumberAnimation { duration: 72; easing.type: Easing.OutCubic }
                 }
-                Behavior on dragWidth {
-                    NumberAnimation { duration: 190; easing.type: Easing.OutCubic }
-                }
-                Behavior on dragHeight {
-                    NumberAnimation { duration: 190; easing.type: Easing.OutCubic }
+                Behavior on dragScale {
+                    NumberAnimation { duration: 100; easing.type: Easing.OutCubic }
                 }
 
                 x: bounds.x
