@@ -1858,15 +1858,26 @@ Item {
 
                 readonly property bool workspaceMode: root.panel === "workspaces"
                 readonly property bool portrait: tabletPanel.height > tabletPanel.width
-                readonly property int columns: portrait ? 2 : width >= 860 ? 3 : 2
+                readonly property int columns: portrait ? 2 : panelContent.width >= 860 ? 3 : 2
                 readonly property int rows: portrait && height >= 760 ? 3 : 2
+                readonly property real sideInset: workspaceMode ? 0 : Math.max(0, (tabletPanel.width - panelContent.width) / 2)
+                readonly property real transitionProgress: workspaceMode ? 0 : tabletPanel.flightPhase
+                    ? 1 - tabletPanel.overviewOpacity
+                    : Math.min(1, Math.abs(sheetOffset.x) / Math.max(1, tabletPanel.width * 0.22))
+                readonly property real transitionGap: 72 * transitionProgress
 
                 visible: root.panel === "overview" || workspaceMode
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.leftMargin: -sideInset
+                Layout.rightMargin: -sideInset
+                leftMargin: sideInset
+                rightMargin: sideInset
+                // Keep the viewport at the screen edges while its cards slide.
+                transform: Translate { x: taskGrid.workspaceMode ? 0 : -sheetOffset.x }
                 clip: true
                 flow: GridView.FlowTopToBottom
-                cellWidth: workspaceMode ? Math.round(width * (portrait ? 0.83 : 0.64)) : width / columns
+                cellWidth: workspaceMode ? Math.round(width * (portrait ? 0.83 : 0.64)) : panelContent.width / columns
                 cellHeight: workspaceMode ? height : Math.floor(height / rows)
                 model: visible ? (workspaceMode ? [...root.workspaces, null] : root.windows) : []
                 boundsBehavior: Flickable.DragAndOvershootBounds
@@ -1956,11 +1967,16 @@ Item {
                         anchors.fill: parent
                         anchors.margins: card.workspaceMode ? 14 : taskGrid.portrait ? 7 : 10
                         readonly property real removalProgress: Math.min(1, -card.displacement / Math.max(1, card.height))
-                        scale: 1 - 0.28 * removalProgress
+                        readonly property bool inFlight: !!tabletPanel.flightPhase
+                            && (card.modelData === root.overviewWindow || card.modelData === tabletPanel.companionWindow)
+                        readonly property real edgeScale: inFlight ? 1
+                            : Math.max(0.75, 1 - 2 * taskGrid.transitionGap / Math.max(1, taskGrid.width))
+                        readonly property real cardCenter: card.x - taskGrid.contentX + card.width / 2
+                        scale: (1 - 0.28 * removalProgress) * edgeScale
                         transform: Translate {
-                            x: !card.workspaceMode && tabletPanel.flightPhase && card.modelData !== root.overviewWindow
-                                && card.modelData !== tabletPanel.companionWindow
-                                ? -taskGrid.width * 0.22 * (1 - tabletPanel.overviewOpacity) : 0
+                            x: card.workspaceMode || cardSurface.inFlight ? 0
+                                : (taskGrid.width / 2 - cardSurface.cardCenter) * (1 - cardSurface.edgeScale)
+                                    + (tabletPanel.flightPhase ? -taskGrid.width * 0.22 * taskGrid.transitionProgress : sheetOffset.x)
                             y: card.displacement
                         }
                         opacity: 1 - 0.85 * removalProgress
