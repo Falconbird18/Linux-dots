@@ -98,15 +98,17 @@ home-screen apps move to later pages and existing pins fill the remaining slots.
 | Swipe a window card up | Close that window |
 | Touch and hold the bottom handle | Open Exposé |
 | Swipe down through the middle of normal Exposé | Close Exposé |
-| Swipe up from the bottom again in Exposé | Show the workspace row and filter to the current workspace |
+| Swipe up from the bottom again in Exposé | Pull up the workspace row and filter to the current workspace on release |
+| Swipe down toward the bottom from the lower third in workspace mode | Return to normal Exposé |
 | Swipe sideways in workspace mode or tap a workspace | Switch workspaces while keeping Exposé open |
 | Touch and hold an app card, then drag it to a workspace | Move the window to that workspace |
+| Hold a dragged card in the gap between numbered desktops | Preview and drop onto a new desktop, shifting subsequent desktop numbers |
 | Swipe sideways along the bottom edge | Switch to the neighboring workspace |
 
 Exposé shows all open windows over the wallpaper. Tap a card to expand its
 window back onto the screen. Swipe up on a card in normal Exposé to close it.
-Workspace mode shows only the current workspace's windows. Swipe up from the
-bottom again to return to the all-windows view. Use **+** in the workspace row
+Workspace mode shows only the current workspace's windows. Pull the workspace
+row back down to return to the all-windows view. Use **+** in the workspace row
 to create a workspace. Hidden windows use a Hyprland special workspace and are
 moved back when tablet mode ends. Gestures use the Surface
 touch observer from the touch setup. The three-finger horizontal swipe still

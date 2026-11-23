@@ -158,6 +158,11 @@ Item {
         return id ? DesktopEntries.heuristicLookup(id) : null;
     }
 
+    function windowAspect(window) {
+        const size = window?.lastIpcObject?.size;
+        return size?.[0] > 0 && size?.[1] > 0 ? size[0] / size[1] : 1.6;
+    }
+
     function windowIcon(window) {
         const id = window?.wayland?.appId || window?.lastIpcObject?.class || "";
         return Paths.getAppIcon(id, windowApp(window)) || Quickshell.iconPath("application-x-executable");
@@ -563,6 +568,11 @@ Item {
         }
         if (tabletPanel.movingWindow)
             return;
+        if (action === "workspace-exit") {
+            if (panel === "overview" && workspaceMode)
+                tabletPanel.finishWorkspaceReveal(false);
+            return;
+        }
         if (action === "workspace-swipe-next" || action === "workspace-swipe-previous") {
             if (workspaceMode)
                 stepWorkspace(action === "workspace-swipe-next" ? 1 : -1);
@@ -589,7 +599,8 @@ Item {
         }
         if (panel) {
             if (bottom && panel === "overview" && !tabletPanel.flightPhase && !leave.running) {
-                workspaceMode = !workspaceMode;
+                if (!workspaceMode)
+                    tabletPanel.finishWorkspaceReveal(true);
             } else if (bottom) {
                 tabletPanel.dismissAnimated();
             }
@@ -1468,10 +1479,23 @@ Item {
             : flightPhase === "open" ? 1 - settleProgress
             : flightPhase ? settleFromBlur * (1 - settleProgress) : 1
 
-        property real workspaceStripHeight: root.workspaceMode ? Math.min(144, height * 0.24) : 0
+        readonly property real workspaceStripHeight: height / 3
+        property real workspaceReveal: 0
+        property real workspaceLayout: 0
+        property real workspaceLayoutTarget: 0
+        property int workspaceRevealTarget: 0
+        property bool workspacePulling: false
+        property bool workspaceCommit: false
+        property var priorWorkspaceFrames: ({})
+        property real workspaceReflow: 1
+        readonly property real workspaceTransfer: workspaceCommit ? workspaceLayout : 0
         property int lastWorkspaceIndex: -1
         property var movingWindow: null
         property var dropWorkspace: null
+        property int insertionCandidate: -1
+        property int insertionAfter: -1
+        property int insertionTarget: -1
+        property int pendingMoveWorkspace: -1
         property bool moveSettling: false
         property point movePointer
         property point moveOffset
@@ -1480,20 +1504,96 @@ Item {
         property rect moveTarget
         property real moveProgress: 0
 
-        Behavior on workspaceStripHeight {
-            enabled: tabletPanel.taskMode
-            NumberAnimation { duration: 280; easing.type: Easing.OutCubic }
+        function trackWorkspaceReveal(distance) {
+            if (workspaceRecover.running || movingWindow)
+                return;
+            if (distance === null) {
+                if (workspacePulling)
+                    finishWorkspaceReveal(root.workspaceMode);
+                return;
+            }
+            if ((distance < 0) !== root.workspaceMode)
+                return;
+            if (!workspacePulling) {
+                workspacePulling = true;
+                if (!root.workspaceMode)
+                    Qt.callLater(centerWorkspaceStrip);
+            }
+            const progress = Math.min(1, Math.abs(distance) * height / Math.max(1, workspaceStripHeight));
+            workspaceReveal = root.workspaceMode ? 1 - progress : progress;
+        }
+
+        function finishWorkspaceReveal(entering) {
+            if (!taskMode || flightPhase || workspaceRecover.running)
+                return;
+            workspacePulling = false;
+            workspaceRevealTarget = entering ? 1 : 0;
+            workspaceCommit = entering !== root.workspaceMode;
+            workspaceLayoutTarget = workspaceRevealTarget;
+            if (workspaceCommit && !entering)
+                changeWorkspaceMode(false);
+            workspaceRecover.restart();
+        }
+
+        ParallelAnimation {
+            id: workspaceRecover
+            NumberAnimation {
+                target: tabletPanel; property: "workspaceReveal"; to: tabletPanel.workspaceRevealTarget
+                duration: 320; easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: tabletPanel; property: "workspaceLayout"; to: tabletPanel.workspaceLayoutTarget
+                duration: 320; easing.type: Easing.OutCubic
+            }
+            onFinished: {
+                if (tabletPanel.workspaceCommit && tabletPanel.workspaceRevealTarget === 1)
+                    tabletPanel.changeWorkspaceMode(true);
+                tabletPanel.workspaceCommit = false;
+            }
+        }
+
+        function changeWorkspaceMode(enabled) {
+            const frames = {};
+            const activeId = root.monitor?.activeWorkspace?.id;
+            for (let i = 0; activeId !== undefined && i < taskGrid.count; i++) {
+                const card = taskGrid.itemAtIndex(i);
+                if (card?.modelData?.workspace?.id === activeId)
+                    frames[card.modelData.address] = card.previewFrame();
+            }
+            priorWorkspaceFrames = frames;
+            workspaceReflowMotion.stop();
+            workspaceReflow = 0;
+            root.workspaceMode = enabled;
+            workspaceReflowMotion.start();
+        }
+
+        NumberAnimation {
+            id: workspaceReflowMotion
+            target: tabletPanel
+            property: "workspaceReflow"
+            from: 0; to: 1; duration: 310
+            easing.type: Easing.OutCubic
+            onFinished: tabletPanel.priorWorkspaceFrames = ({})
+        }
+
+        function workspacePreviewBounds(window) {
+            const index = root.workspaces.findIndex(workspace => workspace.id === window?.workspace?.id);
+            const tile = index < 0 ? null : workspaceStrip.itemAtIndex(index);
+            const preview = tile?.dropPreview;
+            if (!preview)
+                return null;
+            return preview.mapToItem(tabletPanel.contentItem, 0, 0, preview.width, preview.height);
         }
 
         function centerWorkspaceStrip() {
             const index = root.workspaces.findIndex(workspace => workspace.id === root.monitor?.activeWorkspace?.id);
-            if (index >= 0 && root.workspaceMode)
+            if (index >= 0 && workspaceStrip.visible)
                 workspaceStrip.positionViewAtIndex(index, ListView.Contain);
             return index;
         }
 
         function beginWindowMove(window, preview, point) {
-            if (!root.workspaceMode || movingWindow || flightPhase)
+            if (!root.workspaceMode || movingWindow || flightPhase || workspaceInsertProcess.running)
                 return;
             taskGrid.cancelFlick();
             workspaceStrip.cancelFlick();
@@ -1512,8 +1612,12 @@ Item {
             updateDropWorkspace();
         }
 
+        function workspacePointer() {
+            return workspaceStrip.mapFromItem(tabletPanel.contentItem, movePointer.x, movePointer.y);
+        }
+
         function workspaceTileAtPointer() {
-            const point = workspaceStrip.mapFromItem(tabletPanel.contentItem, movePointer.x, movePointer.y);
+            const point = workspacePointer();
             if (point.x < 0 || point.x >= workspaceStrip.width || point.y < 0 || point.y >= workspaceStrip.height)
                 return null;
             const contentPoint = workspaceStrip.contentItem.mapFromItem(workspaceStrip, point.x, point.y);
@@ -1521,21 +1625,105 @@ Item {
             return index < 0 ? null : workspaceStrip.itemAtIndex(index);
         }
 
+        function workspaceInsertionPlan(id, dragged) {
+            const nodes = root.workspaces.filter(workspace => workspace.id >= id).sort((a, b) => b.id - a.id);
+            if (!dragged || !nodes.length || nodes[nodes.length - 1].id !== id)
+                return null;
+            const allWorkspaces = Array.from(Hyprland.workspaces.values);
+            const occupiedElsewhere = target => allWorkspaces.some(workspace => workspace.id === target
+                && workspace.monitor?.id !== root.monitor?.id);
+            if (occupiedElsewhere(id) || nodes.some(workspace => occupiedElsewhere(workspace.id + 1)))
+                return null;
+            const moves = [];
+            for (const workspace of nodes) {
+                for (const window of root.windows) {
+                    if (window !== dragged && window.workspace?.id === workspace.id)
+                        moves.push({ window: window.address, destination: workspace.id + 1 });
+                }
+            }
+            moves.push({ window: dragged.address, destination: id });
+            const active = root.monitor?.activeWorkspace?.id ?? -1;
+            return { moves, focus: active >= id ? active + 1 : active };
+        }
+
+        function handleWorkspaceInsertion(id, dragged) {
+            const plan = workspaceInsertionPlan(id, dragged);
+            if (!plan || workspaceInsertProcess.running)
+                return false;
+            const actions = [`hl.dispatch(hl.dsp.focus({monitor=${HyprlandService.luaString(root.monitor.name)}}))`];
+            for (const move of plan.moves) {
+                const window = HyprlandService.luaString(HyprlandService.windowSelector(move.window));
+                actions.push(`hl.dispatch(hl.dsp.window.move({workspace=${move.destination},window=${window},follow=false}))`);
+            }
+            if (plan.focus > 0 && plan.focus !== root.monitor.activeWorkspace?.id)
+                actions.push(`hl.dispatch(hl.dsp.focus({workspace=${plan.focus}}))`);
+            workspaceInsertProcess.command = ["hyprctl", "eval", actions.join("\n")];
+            workspaceInsertProcess.running = true;
+            return true;
+        }
+
         function updateDropWorkspace() {
-            const workspace = workspaceTileAtPointer()?.modelData ?? null;
+            const point = workspacePointer();
+            const target = workspaceStrip.itemAtIndex(insertionAfter);
+            if (target) {
+                const candidate = target.mapFromItem(workspaceStrip, point.x, point.y);
+                if (candidate.y >= 0 && candidate.y < target.height && candidate.x >= workspaceStrip.tileWidth
+                    && candidate.x <= workspaceStrip.tileWidth * 2 + workspaceStrip.spacing) {
+                    dropWorkspace = null;
+                    return;
+                }
+            }
+            if (insertionAfter >= 0)
+                insertionCandidate = -1;
+            insertionAfter = -1;
+            insertionTarget = -1;
+
+            const tile = workspaceTileAtPointer();
+            const workspace = tile?.modelData ?? null;
             dropWorkspace = workspace?.id === movingWindow?.workspace?.id ? null : workspace;
+            let gap = -1;
+            if (point.y >= 0 && point.y < workspaceStrip.height && point.x >= 0 && point.x < workspaceStrip.width) {
+                for (let i = 0; i + 1 < root.workspaces.length; i++) {
+                    const left = workspaceStrip.itemAtIndex(i);
+                    if (!left || left.modelData.id <= 0 || root.workspaces[i + 1].id <= left.modelData.id)
+                        continue;
+                    const local = left.mapFromItem(workspaceStrip, point.x, point.y);
+                    if (Math.abs(local.x - workspaceStrip.tileWidth - workspaceStrip.spacing / 2) <= 9) {
+                        gap = i;
+                        dropWorkspace = null;
+                        break;
+                    }
+                }
+            }
+
+            if (gap !== insertionCandidate) {
+                insertionCandidate = gap;
+                insertHold.stop();
+                if (gap >= 0)
+                    insertHold.start();
+            }
+        }
+
+        function dropPreviewItem() {
+            if (insertionAfter >= 0)
+                return workspaceStrip.itemAtIndex(insertionAfter)?.insertPreview ?? null;
+            const tile = workspaceTileAtPointer();
+            return dropWorkspace && tile?.modelData === dropWorkspace ? tile.dropPreview : null;
         }
 
         function finishWindowMove(drop) {
             if (!movingWindow || moveSettling)
                 return;
-            const tile = drop ? workspaceTileAtPointer() : null;
-            if (dropWorkspace && tile?.modelData === dropWorkspace) {
-                const target = tile.dropPreview;
-                moveTarget = target.mapToItem(tabletPanel.contentItem, target.width * 0.16, target.height * 0.16,
-                                              target.width * 0.68, target.height * 0.68);
+            insertHold.stop();
+            const target = drop ? dropPreviewItem() : null;
+            if (target) {
+                const tile = insertionAfter >= 0 ? workspaceStrip.itemAtIndex(insertionAfter) : null;
+                const remaining = tile ? workspaceStrip.tileWidth + workspaceStrip.spacing - tile.insertionSpace : 0;
+                moveTarget = target.mapToItem(tabletPanel.contentItem, remaining, 0, target.width, target.height);
             } else {
                 dropWorkspace = null;
+                insertionAfter = -1;
+                insertionTarget = -1;
                 moveTarget = moveOrigin;
             }
             moveFrom = movePreview.item?.dragBounds ?? moveOrigin;
@@ -1547,9 +1735,35 @@ Item {
         function clearWindowMove() {
             moveSettle.stop();
             moveHandoff.stop();
+            insertHold.stop();
             movingWindow = null;
             dropWorkspace = null;
+            insertionCandidate = -1;
+            insertionAfter = -1;
+            insertionTarget = -1;
+            pendingMoveWorkspace = -1;
             moveSettling = false;
+        }
+
+        Timer {
+            id: insertHold
+            interval: 435
+            onTriggered: {
+                const left = tabletPanel.insertionCandidate;
+                const right = root.workspaces[left + 1];
+                if (left >= 0 && right && tabletPanel.workspaceInsertionPlan(right.id, tabletPanel.movingWindow)) {
+                    tabletPanel.insertionAfter = left;
+                    tabletPanel.insertionTarget = right.id;
+                }
+            }
+        }
+
+        Process {
+            id: workspaceInsertProcess
+            onExited: (code, status) => {
+                if (code !== 0)
+                    tabletPanel.clearWindowMove();
+            }
         }
 
         function mixRect(a, b, t) {
@@ -1605,12 +1819,16 @@ Item {
             : flightPhase ? settleFromOpacity * (1 - settleProgress) : 1
 
         function trackFlight(distance) {
+            if (taskMode && !flightPhase) {
+                trackWorkspaceReveal(distance);
+                return;
+            }
             if (distance === null) {
                 if (flightPhase === "drag")
                     settleFlight("return");
                 return;
             }
-            if (!root.available || root.editing || root.dragSource || root.minimizingWindow)
+            if (distance < 0 || !root.available || root.editing || root.dragSource || root.minimizingWindow)
                 return;
             if (!flightPhase && !root.panel) {
                 if (PopoutService.notificationCenterPopout?.shouldBeVisible
@@ -1704,8 +1922,14 @@ Item {
             }
 
             function onPanelChanged() {
-                if (!tabletPanel.taskMode)
+                if (!tabletPanel.taskMode) {
                     tabletPanel.clearWindowMove();
+                    workspaceRecover.stop();
+                    tabletPanel.workspaceReveal = 0;
+                    tabletPanel.workspaceLayout = 0;
+                    tabletPanel.workspacePulling = false;
+                    tabletPanel.workspaceCommit = false;
+                }
                 leave.stop();
                 enter.stop();
                 if (root.panel === "overview" && root.overviewWindow) {
@@ -2016,6 +2240,9 @@ Item {
                     : tabletPanel.flightPhase ? 0
                     : Math.min(1, Math.abs(sheetOffset.x) / Math.max(1, tabletPanel.width * 0.22))
                 readonly property real transitionGap: 72 * transitionProgress
+                readonly property real largestAspect: root.windows.reduce((largest, window) => Math.max(largest, root.windowAspect(window)), 1)
+                readonly property real previewHeight: Math.max(1, Math.min(cellHeight - 2 * (portrait ? 7 : 10) - 30,
+                    (cellWidth - 2 * (portrait ? 7 : 10)) / largestAspect))
 
                 visible: tabletPanel.taskMode
                 Layout.fillWidth: true
@@ -2026,12 +2253,12 @@ Item {
                 rightMargin: root.workspaceMode ? 0 : sideInset
                 // Keep the viewport at the screen edges while its cards slide.
                 transform: Translate { x: -sheetOffset.x }
-                clip: true
+                clip: !tabletPanel.workspaceCommit
                 flow: root.workspaceMode ? GridView.FlowLeftToRight : GridView.FlowTopToBottom
                 cellWidth: root.workspaceMode ? Math.floor(width / columns) : panelContent.width / columns
                 cellHeight: Math.max(1, Math.floor(height / rows))
                 model: visible ? root.overviewWindows : []
-                interactive: !tabletPanel.movingWindow
+                interactive: !tabletPanel.movingWindow && !tabletPanel.workspacePulling && !workspaceRecover.running
                 boundsBehavior: Flickable.DragAndOvershootBounds
                 boundsMovement: Flickable.FollowBounds
                 flickDeceleration: 1150
@@ -2054,6 +2281,14 @@ Item {
                     width: taskGrid.cellWidth
                     height: taskGrid.cellHeight
                     z: closeSwipe.active || closing ? 2 : 1
+
+                    function previewFrame() {
+                        const inset = taskGrid.portrait ? 7 : 10;
+                        const previewHeight = taskGrid.previewHeight;
+                        const previewWidth = previewHeight * root.windowAspect(modelData);
+                        return card.mapToItem(tabletPanel.contentItem, (width - previewWidth) / 2, inset + 30,
+                            previewWidth, previewHeight);
+                    }
 
                     function open() {
                         if (!closing)
@@ -2110,15 +2345,35 @@ Item {
                         readonly property real edgeScale: inFlight ? 1
                             : Math.max(0.75, 1 - 2 * taskGrid.transitionGap / Math.max(1, taskGrid.width))
                         readonly property real cardCenter: card.x - taskGrid.contentX + card.width / 2
-                        scale: (1 - 0.28 * removalProgress) * edgeScale
+                        readonly property rect frame: {
+                            // Position depends on both the layout and the scrolling viewport.
+                            const layout = taskGrid.contentX + taskGrid.contentY + taskGrid.y + card.x + card.y;
+                            return card.previewFrame();
+                        }
+                        readonly property real transfer: card.modelData.workspace?.id !== root.monitor?.activeWorkspace?.id
+                            ? tabletPanel.workspaceTransfer : 0
+                        readonly property var transferFrame: {
+                            const stripGeometry = tabletPanel.workspaceReveal + tabletPanel.workspaceLayout + workspaceStrip.contentX;
+                            return transfer > 0 ? tabletPanel.workspacePreviewBounds(card.modelData) : null;
+                        }
+                        readonly property var previousFrame: tabletPanel.priorWorkspaceFrames[card.modelData.address]
+                        readonly property var arrivalFrame: transferFrame ?? previousFrame
+                        readonly property real arrival: transferFrame ? transfer : previousFrame ? 1 - tabletPanel.workspaceReflow : 0
+                        readonly property real arrivalScale: arrivalFrame
+                            ? Math.min(arrivalFrame.width / Math.max(1, frame.width), arrivalFrame.height / Math.max(1, frame.height)) : 1
+
+                        scale: (1 - 0.28 * removalProgress) * edgeScale * (1 + (arrivalScale - 1) * arrival)
                         transform: Translate {
-                            x: cardSurface.inFlight ? 0
+                            x: (cardSurface.inFlight ? 0
                                 : (taskGrid.width / 2 - cardSurface.cardCenter) * (1 - cardSurface.edgeScale)
                                     + (root.workspaceMode ? tabletPanel.workspaceOffset
-                                        : tabletPanel.flightPhase ? -taskGrid.width * 0.22 * taskGrid.transitionProgress : sheetOffset.x)
-                            y: card.displacement
+                                        : tabletPanel.flightPhase ? -taskGrid.width * 0.22 * taskGrid.transitionProgress : sheetOffset.x))
+                                + (cardSurface.arrivalFrame ? cardSurface.arrival * (cardSurface.arrivalFrame.x
+                                    + cardSurface.arrivalFrame.width / 2 - cardSurface.frame.x - cardSurface.frame.width / 2) : 0)
+                            y: card.displacement + (cardSurface.arrivalFrame ? cardSurface.arrival * (cardSurface.arrivalFrame.y
+                                + cardSurface.arrivalFrame.height / 2 - cardSurface.frame.y - cardSurface.frame.height / 2) : 0)
                         }
-                        opacity: 1 - 0.85 * removalProgress
+                        opacity: (1 - 0.85 * removalProgress) * (1 - transfer)
 
                         ColumnLayout {
                             anchors.fill: parent
@@ -2133,7 +2388,8 @@ Item {
 
                                 Image {
                                     Layout.preferredHeight: 22
-                                    Layout.preferredWidth: 22
+                                    Layout.preferredWidth: sourceSize.height > 0
+                                        ? 22 * sourceSize.width / sourceSize.height : 22
                                     fillMode: Image.PreserveAspectFit
                                     source: root.windowIcon(card.modelData)
                                 }
@@ -2153,12 +2409,13 @@ Item {
                             WindowThumbnail {
                                 id: preview
                                 window: card.modelData
-                                crop: true
                                 opacity: (root.overviewWindow === card.modelData && tabletPanel.flightReady)
                                     || (tabletPanel.companionWindow === card.modelData && overviewPreview.item?.companionReady)
                                     || (tabletPanel.movingWindow === card.modelData && movePreview.item?.hasContent) ? 0 : 1
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: taskGrid.previewHeight * root.windowAspect(card.modelData)
+                                Layout.preferredHeight: taskGrid.previewHeight
+                                Layout.maximumHeight: taskGrid.previewHeight
                                 radius: root.previewRadius
                                 color: "transparent"
 
@@ -2216,6 +2473,8 @@ Item {
                                     }
                                 }
                             }
+
+                            Item { Layout.fillHeight: true }
                         }
                     }
                 }
@@ -2233,21 +2492,22 @@ Item {
 
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(overviewDock.implicitHeight, tabletPanel.workspaceStripHeight)
+                Layout.preferredHeight: Math.max(overviewDock.implicitHeight, tabletPanel.workspaceStripHeight * tabletPanel.workspaceLayout)
+                Layout.leftMargin: -(tabletPanel.width - panelContent.width) / 2
+                Layout.rightMargin: -(tabletPanel.width - panelContent.width) / 2
                 visible: taskGrid.visible
-                clip: true
 
                 ListView {
                     id: workspaceStrip
-                    anchors.fill: parent
-                    anchors.margins: 9
-                    opacity: Math.min(1, tabletPanel.workspaceStripHeight / 110)
-                    visible: root.workspaceMode || opacity > 0
-                    transform: Translate { y: 22 * (1 - workspaceStrip.opacity) }
+                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 16; rightMargin: 16; bottomMargin: 8 }
+                    height: Math.max(1, tabletPanel.workspaceStripHeight - 18)
+                    readonly property real tileWidth: Math.max(155, Math.min(width * 0.48, height * 1.46))
+                    visible: root.workspaceMode || tabletPanel.workspacePulling || workspaceRecover.running
+                    transform: Translate { y: (height + 46) * (1 - tabletPanel.workspaceReveal) }
                     orientation: ListView.Horizontal
                     spacing: 12
                     clip: true
-                    interactive: !tabletPanel.movingWindow
+                    interactive: !tabletPanel.movingWindow && !tabletPanel.workspacePulling && !workspaceRecover.running
                     boundsBehavior: Flickable.DragAndOvershootBounds
                     flickDeceleration: 1150
                     model: visible ? [...root.workspaces, null] : []
@@ -2255,14 +2515,23 @@ Item {
                     delegate: Item {
                         id: workspaceTile
                         required property var modelData
+                        required property int index
                         readonly property bool selected: modelData?.id === root.monitor?.activeWorkspace?.id
                         readonly property bool hovering: !!modelData && tabletPanel.dropWorkspace === modelData
                         readonly property alias dropPreview: desktopPreview
-                        width: Math.min(166, Math.max(112, Math.round(workspaceStrip.width / 4.5)))
+                        readonly property alias insertPreview: insertedDesktop
+                        property real insertionSpace: tabletPanel.insertionAfter === index
+                            ? workspaceStrip.tileWidth + workspaceStrip.spacing : 0
+                        width: workspaceStrip.tileWidth + insertionSpace
                         height: workspaceStrip.height
 
+                        Behavior on insertionSpace {
+                            NumberAnimation { duration: 275; easing.type: Easing.OutCubic }
+                        }
+
                         ColumnLayout {
-                            anchors.fill: parent
+                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                            width: workspaceStrip.tileWidth
                             spacing: 3
 
                             ClippingRectangle {
@@ -2323,6 +2592,36 @@ Item {
                             }
                         }
 
+                        Item {
+                            anchors { left: parent.left; leftMargin: workspaceStrip.tileWidth; top: parent.top; bottom: parent.bottom }
+                            width: workspaceTile.insertionSpace
+                            clip: true
+                            visible: width > 0
+
+                            ColumnLayout {
+                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                width: workspaceStrip.tileWidth
+                                spacing: 3
+
+                                Rectangle {
+                                    id: insertedDesktop
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: 13
+                                    color: Theme.withAlpha(Theme.surfaceContainerHigh, 0.75)
+                                    border { width: 2; color: Theme.primary }
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: String(tabletPanel.insertionTarget)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    color: Theme.surfaceText
+                                    font.pixelSize: 13
+                                }
+                            }
+                        }
+
                         TapHandler {
                             onTapped: {
                                 if (workspaceTile.modelData)
@@ -2338,7 +2637,7 @@ Item {
                     id: overviewDock
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
-                    opacity: 1 - workspaceStrip.opacity
+                    opacity: 1 - tabletPanel.workspaceReveal
                     visible: opacity > 0
                     enabled: !root.workspaceMode
                     availableWidth: panelContent.width
@@ -2420,7 +2719,6 @@ Item {
                     id: flightThumbnail
                     window: root.overviewWindow
                     color: "transparent"
-                    crop: true
                     opacity: !tabletPanel.flightReady ? 0.001
                         : tabletPanel.flightPhase === "minimize" ? 1 - Math.pow(tabletPanel.settleProgress, 5)
                         : 1
@@ -2448,26 +2746,33 @@ Item {
                 color: "transparent"
                 readonly property real dragCenterX: tabletPanel.movePointer.x + tabletPanel.moveOffset.x
                 readonly property real dragCenterY: tabletPanel.movePointer.y + tabletPanel.moveOffset.y
+                readonly property var hoverPreview: {
+                    const position = tabletPanel.movePointer;
+                    const target = tabletPanel.dropWorkspace;
+                    const slot = tabletPanel.insertionAfter;
+                    return tabletPanel.dropPreviewItem();
+                }
+                property real dragWidth: hoverPreview?.width ?? tabletPanel.moveOrigin.width * 0.90
+                property real dragHeight: hoverPreview?.height ?? tabletPanel.moveOrigin.height * 0.90
                 property real followX: dragCenterX
                 property real followY: dragCenterY
-                property real dragScale: 1
-                readonly property rect dragBounds: Qt.rect(
-                    followX - tabletPanel.moveOrigin.width * dragScale / 2,
-                    followY - tabletPanel.moveOrigin.height * dragScale / 2,
-                    tabletPanel.moveOrigin.width * dragScale, tabletPanel.moveOrigin.height * dragScale)
+                readonly property rect dragBounds: Qt.rect(followX - dragWidth / 2, followY - dragHeight / 2,
+                    dragWidth, dragHeight)
                 readonly property rect bounds: tabletPanel.moveSettling
                     ? tabletPanel.mixRect(tabletPanel.moveFrom, tabletPanel.moveTarget, tabletPanel.moveProgress)
                     : dragBounds
 
-                Component.onCompleted: dragScale = 0.90
                 Behavior on followX {
                     NumberAnimation { duration: 72; easing.type: Easing.OutCubic }
                 }
                 Behavior on followY {
                     NumberAnimation { duration: 72; easing.type: Easing.OutCubic }
                 }
-                Behavior on dragScale {
-                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                Behavior on dragWidth {
+                    NumberAnimation { duration: 190; easing.type: Easing.OutCubic }
+                }
+                Behavior on dragHeight {
+                    NumberAnimation { duration: 190; easing.type: Easing.OutCubic }
                 }
 
                 x: bounds.x
@@ -2476,7 +2781,8 @@ Item {
                 height: bounds.height
                 radius: root.previewRadius
                 opacity: !hasContent ? 0.001
-                    : tabletPanel.moveSettling && tabletPanel.dropWorkspace ? 1 - Math.pow(tabletPanel.moveProgress, 3) : 1
+                    : tabletPanel.moveSettling && (tabletPanel.dropWorkspace || tabletPanel.insertionAfter >= 0)
+                        ? 1 - Math.pow(tabletPanel.moveProgress, 3) : 1
             }
         }
 
@@ -2489,7 +2795,13 @@ Item {
             onFinished: {
                 const window = tabletPanel.movingWindow;
                 const destination = root.workspaceSelector(tabletPanel.dropWorkspace);
-                if (window && destination !== null) {
+                if (window && tabletPanel.insertionTarget > 0) {
+                    tabletPanel.pendingMoveWorkspace = tabletPanel.insertionTarget;
+                    moveHandoff.restart();
+                    if (!tabletPanel.handleWorkspaceInsertion(tabletPanel.insertionTarget, window))
+                        tabletPanel.clearWindowMove();
+                } else if (window && destination !== null) {
+                    tabletPanel.pendingMoveWorkspace = tabletPanel.dropWorkspace.id;
                     moveHandoff.restart();
                     HyprlandService.moveToWorkspace(destination, window.address, false);
                 } else {
@@ -2507,7 +2819,7 @@ Item {
         Connections {
             target: tabletPanel.movingWindow
             function onWorkspaceChanged() {
-                if (moveHandoff.running && tabletPanel.movingWindow?.workspace?.id === tabletPanel.dropWorkspace?.id)
+                if (moveHandoff.running && tabletPanel.movingWindow?.workspace?.id === tabletPanel.pendingMoveWorkspace)
                     tabletPanel.clearWindowMove();
             }
         }

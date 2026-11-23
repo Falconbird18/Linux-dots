@@ -14,6 +14,7 @@ class Swipe:
     def __init__(self, track=lambda distance: None):
         self.track = track
         self.bottom_drag = False
+        self.workspace_down = False
         self.points = {}
         self.origins = {}
         self.started = 0
@@ -51,10 +52,16 @@ class Swipe:
                     # only a deliberate long pull can turn it into a minimize.
                     flick = duration < 0.24 and lift >= 0.42 * duration
                     minimum_lift = 0.07 if flick else 0.055
-                    if (start[1] >= 0.94 and lift >= minimum_lift
+                    if (not self.workspace_down and start[1] >= 0.94 and lift >= minimum_lift
                             and (self.bottom_drag or lift >= 2 * abs(dx))):
                         self.bottom_drag = False
                         return 'bottom' if flick or lift >= 0.52 else 'bottom-overview'
+                    if self.workspace_down:
+                        self.workspace_down = False
+                        if dy >= 0.065:
+                            return 'workspace-exit'
+                        self.track(None)
+                        return None
                     if self.bottom_drag:
                         self.cancel_bottom_drag()
                         return None
@@ -76,12 +83,16 @@ class Swipe:
                 self.cancel_bottom_drag()
         elif kind == 'move' and key in self.points:
             self.points[key] = (event['x'], event['y'])
-            if self.single_origin and self.single_origin[1] >= 0.94:
+            if self.single_origin:
                 x, y = self.single_origin
                 lift = y - event['y']
-                if self.bottom_drag or (lift >= 0.015 and lift >= 2 * abs(event['x'] - x)):
+                sideways = abs(event['x'] - x)
+                if self.bottom_drag or (not self.workspace_down and y >= 0.94 and lift >= 0.015 and lift >= 2 * sideways):
                     self.bottom_drag = True
                     self.track(max(0, lift))
+                elif self.workspace_down or (y >= 2 / 3 and -lift >= 0.02 and -lift >= 2 * sideways):
+                    self.workspace_down = True
+                    self.track(min(-0.000001, lift))
             if len(self.points) == 3 and not self.blocked and self.origins:
                 deltas = [(p[0] - self.origins[k][0], p[1] - self.origins[k][1])
                           for k, p in self.points.items()]
@@ -96,8 +107,9 @@ class Swipe:
         return None
 
     def cancel_bottom_drag(self):
-        if self.bottom_drag:
+        if self.bottom_drag or self.workspace_down:
             self.bottom_drag = False
+            self.workspace_down = False
             self.track(None)
 
 

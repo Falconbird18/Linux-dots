@@ -128,6 +128,25 @@ class Gestures(unittest.TestCase):
                 self.event('move', 0, x=end_x, y=end_y, now=0.3)
                 self.assertEqual(self.event('up', 0, now=0.4), action)
 
+    def test_workspace_exit_tracks_downward_motion_from_the_lower_third(self):
+        for start_y, end_y, expected in (
+            (0.70, 0.96, 'workspace-exit'),
+            (0.79, 0.82, None),
+            (0.60, 0.91, 'launcher'),
+        ):
+            with self.subTest(start_y=start_y, end_y=end_y):
+                distances = []
+                self.swipe = effects.Swipe(distances.append)
+                self.event('down', 0, y=start_y, now=0)
+                self.event('move', 0, y=end_y, now=0.24)
+                self.assertEqual(self.event('up', 0, now=0.4), expected)
+                if start_y >= 2 / 3:
+                    self.assertAlmostEqual(distances[0], start_y - end_y)
+                    if expected is None:
+                        self.assertIsNone(distances[-1])
+                else:
+                    self.assertEqual(distances, [])
+
     def test_horizontal_swipes_for_expose_workspace_mode(self):
         for x, y, end_x, end_y, expected in (
             (0.70, 0.45, 0.40, 0.47, 'workspace-swipe-next'),
