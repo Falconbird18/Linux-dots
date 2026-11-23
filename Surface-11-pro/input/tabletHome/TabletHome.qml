@@ -167,6 +167,44 @@ Item {
         }
     }
 
+    property var windowPreviewCache: ({})
+    readonly property var pendingWindowPreviews: new Map()
+    property int previewCacheEpoch: 0
+    readonly property var previewSourceWindow: available && !panel ? surfaceWindow() : null
+
+    onWindowsChanged: {
+        const open = new Set(windows.map(window => window.address));
+        const entries = Object.entries(windowPreviewCache).filter(([address]) => open.has(address));
+        if (entries.length !== Object.keys(windowPreviewCache).length)
+            windowPreviewCache = Object.fromEntries(entries);
+    }
+
+    function rememberWindowPreview(window, source, refresh) {
+        const address = window?.address;
+        const size = source.sourceSize;
+        const stamp = Date.now();
+        if (!available || !address || !source.hasContent || source.captureSource !== window.wayland
+            || size.width <= 0 || size.height <= 0 || stamp - (pendingWindowPreviews.get(address) ?? 0) < 900
+            || (!refresh && windowPreviewCache[address]))
+            return;
+        const scale = Math.min(1, 576 / Math.max(size.width, size.height));
+        const pixels = Qt.size(Math.max(1, Math.round(size.width * scale)),
+                               Math.max(1, Math.round(size.height * scale)));
+        const epoch = previewCacheEpoch;
+        pendingWindowPreviews.set(address, stamp);
+        const requested = source.grabToImage(result => {
+            if (pendingWindowPreviews.get(address) === stamp)
+                pendingWindowPreviews.delete(address);
+            if (!available || epoch !== previewCacheEpoch || !result || !windows.some(item => item === window))
+                return;
+            const entries = Object.entries(windowPreviewCache).filter(([key]) => key !== address);
+            entries.push([address, { image: result, size: pixels }]);
+            windowPreviewCache = Object.fromEntries(entries.slice(-20));
+        }, pixels);
+        if (!requested)
+            pendingWindowPreviews.delete(address);
+    }
+
     function rankOverviewWindows(windows) {
         const activeAddress = Hyprland.activeToplevel?.address;
         const observed = new Map(recentWindowAddresses.map((address, index) => [address, index]));
@@ -852,6 +890,9 @@ Item {
             WeatherService.removeRef();
         weatherSubscribed = available;
         if (!available) {
+            previewCacheEpoch++;
+            pendingWindowPreviews.clear();
+            windowPreviewCache = {};
             if (panel)
                 dismissPanel();
             if (editing || dragSource !== "")
@@ -900,6 +941,45 @@ Item {
         mask: Region {
             item: layout
             Region { item: pages.visible ? pages : null }
+        }
+
+        ScreencopyView {
+            id: foregroundPreview
+            opacity: 0.001
+            width: Math.max(1, Math.min(576, sourceSize.width))
+            height: Math.max(1, width * sourceSize.height / Math.max(1, sourceSize.width))
+            captureSource: root.previewSourceWindow?.wayland ?? null
+            live: false
+            onHasContentChanged: {
+                if (hasContent)
+                    root.rememberWindowPreview(root.previewSourceWindow, foregroundPreview, true);
+            }
+
+            Timer {
+                interval: 2200
+                repeat: true
+                running: foregroundPreview.captureSource !== null
+                onTriggered: {
+                    foregroundPreview.captureFrame();
+                    foregroundPreviewRefresh.restart();
+                }
+            }
+
+            Timer {
+                id: foregroundPreviewRefresh
+                interval: 150
+                onTriggered: root.rememberWindowPreview(root.previewSourceWindow, foregroundPreview, true)
+            }
+
+            onCaptureSourceChanged: {
+                foregroundPreviewRefresh.stop();
+                if (captureSource) {
+                    Qt.callLater(() => {
+                        if (foregroundPreview.captureSource)
+                            foregroundPreview.captureFrame();
+                    });
+                }
+            }
         }
 
         ColumnLayout {
@@ -2392,9 +2472,14 @@ Item {
                     readonly property real previewHeight: root.workspaceMode ? workspaceStrip.desktopHeight : normalPreviewHeight
                     readonly property real previewWidth: previewHeight * screenAspect
                     // Scale the existing grid instead of changing cell sizes during the pull.
-                    readonly property real workspaceScale: root.workspaceMode ? 1
-                        : 1 + (workspaceStrip.desktopHeight / normalPreviewHeight - 1)
-                            * Math.min(1, tabletPanel.workspaceReveal * 2.4)
+                    readonly property real workspaceScale: {
+                        if (root.workspaceMode || tabletPanel.workspaceReveal <= 0)
+                            return 1;
+                        const progress = Math.min(1, tabletPanel.workspaceReveal * 2.4);
+                        const target = 0.96 * workspaceStrip.desktopHeight / normalPreviewHeight;
+                        const fittingScale = (taskViewport.height - 10 * progress) / normalViewportHeight;
+                        return Math.max(0.1, Math.min(1 + (target - 1) * progress, fittingScale));
+                    }
                     readonly property real transitionProgress: tabletPanel.flightPhase === "overview" ? 1 - tabletPanel.overviewOpacity
                         : tabletPanel.flightPhase ? 0
                         : Math.min(1, Math.abs(sheetOffset.x) / Math.max(1, tabletPanel.width * 0.22))
@@ -2423,7 +2508,6 @@ Item {
                     }
                     interactive: !tabletPanel.movingWindow && !tabletPanel.workspacePulling && !workspaceRecover.running
                     boundsBehavior: Flickable.DragAndOvershootBounds
-                    boundsMovement: Flickable.FollowBounds
                     flickDeceleration: 1150
                     maximumFlickVelocity: 2400
                     rebound: Transition {
@@ -3168,8 +3252,11 @@ Item {
     component WindowThumbnail: ClippingRectangle {
         id: thumbnail
         required property var window
-        readonly property alias hasContent: capture.hasContent
-        readonly property alias captureSize: capture.sourceSize
+        readonly property var savedPreview: root.windowPreviewCache[window?.address] ?? null
+        readonly property bool offWorkspace: window?.workspace?.id !== window?.monitor?.activeWorkspace?.id
+        readonly property bool showSaved: savedImage.status === Image.Ready && (!capture.hasContent || offWorkspace)
+        readonly property bool hasContent: capture.hasContent || showSaved
+        readonly property size captureSize: showSaved ? savedPreview.size : capture.sourceSize
         property bool crop: false
         color: Theme.surfaceContainerHigh
         radius: 10
@@ -3181,8 +3268,22 @@ Item {
                 ? Math.max(thumbnail.width / sourceSize.width, thumbnail.height / sourceSize.height) : 0
             width: cropScale ? sourceSize.width * cropScale : thumbnail.width
             height: cropScale ? sourceSize.height * cropScale : thumbnail.height
-            captureSource: thumbnail.window?.wayland ?? null
+            opacity: thumbnail.showSaved ? 0.001 : 1
+            captureSource: thumbnail.offWorkspace && thumbnail.showSaved ? null : thumbnail.window?.wayland ?? null
             live: true
+
+            onHasContentChanged: {
+                if (hasContent && thumbnail.crop)
+                    root.rememberWindowPreview(thumbnail.window, capture, false);
+            }
+        }
+
+        Image {
+            id: savedImage
+            anchors.fill: parent
+            fillMode: thumbnail.crop ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+            source: thumbnail.savedPreview?.image?.url ?? ""
+            visible: thumbnail.showSaved
         }
 
         Image {
@@ -3191,7 +3292,7 @@ Item {
             height: width
             fillMode: Image.PreserveAspectFit
             source: visible ? root.windowIcon(thumbnail.window) : ""
-            visible: !capture.hasContent
+            visible: !thumbnail.hasContent
         }
     }
 
