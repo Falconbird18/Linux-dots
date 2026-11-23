@@ -1519,7 +1519,9 @@ Item {
                 if (!root.workspaceMode)
                     Qt.callLater(centerWorkspaceStrip);
             }
-            const progress = Math.min(1, Math.abs(distance) * height / Math.max(1, workspaceStripHeight));
+            const start = root.workspaceMode ? 0.02 : 0.015;
+            const progress = Math.min(1, Math.max(0, Math.abs(distance) - start)
+                * height / Math.max(1, workspaceStripHeight));
             workspaceReveal = root.workspaceMode ? 1 - progress : progress;
         }
 
@@ -1549,6 +1551,32 @@ Item {
                 if (tabletPanel.workspaceCommit && tabletPanel.workspaceRevealTarget === 1)
                     tabletPanel.changeWorkspaceMode(true);
                 tabletPanel.workspaceCommit = false;
+            }
+        }
+
+        ListModel {
+            id: taskCards
+            dynamicRoles: true
+        }
+
+        function syncTaskCards() {
+            const windows = taskMode ? root.overviewWindows : [];
+            const addresses = new Set(windows.map(window => window.address));
+            for (let i = taskCards.count - 1; i >= 0; i--) {
+                if (!addresses.has(taskCards.get(i).address))
+                    taskCards.remove(i);
+            }
+            for (let i = 0; i < windows.length; i++) {
+                const window = windows[i];
+                if (i < taskCards.count && taskCards.get(i).address === window.address)
+                    continue;
+                let existing = i;
+                while (existing < taskCards.count && taskCards.get(existing).address !== window.address)
+                    existing++;
+                if (existing < taskCards.count)
+                    taskCards.move(existing, i, 1);
+                else
+                    taskCards.insert(i, { address: window.address, modelData: window });
             }
         }
 
@@ -1911,6 +1939,10 @@ Item {
                 if (!root.available && root.panel)
                     root.dismissPanel();
             }
+            function onOverviewWindowsChanged() {
+                tabletPanel.syncTaskCards();
+            }
+
             function onWorkspaceModeChanged() {
                 workspaceMotion.stop();
                 tabletPanel.workspaceOffset = 0;
@@ -1922,6 +1954,7 @@ Item {
             }
 
             function onPanelChanged() {
+                tabletPanel.syncTaskCards();
                 if (!tabletPanel.taskMode) {
                     tabletPanel.clearWindowMove();
                     workspaceRecover.stop();
@@ -2257,7 +2290,13 @@ Item {
                 flow: root.workspaceMode ? GridView.FlowLeftToRight : GridView.FlowTopToBottom
                 cellWidth: root.workspaceMode ? Math.floor(width / columns) : panelContent.width / columns
                 cellHeight: Math.max(1, Math.floor(height / rows))
-                model: visible ? root.overviewWindows : []
+                model: taskCards
+                layoutDirection: Qt.RightToLeft
+                removeDisplaced: Transition {
+                    enabled: tabletPanel.taskMode && !tabletPanel.workspaceCommit && !workspaceRecover.running
+                        && !workspaceReflowMotion.running
+                    NumberAnimation { properties: "x,y"; duration: 285; easing.type: Easing.OutCubic }
+                }
                 interactive: !tabletPanel.movingWindow && !tabletPanel.workspacePulling && !workspaceRecover.running
                 boundsBehavior: Flickable.DragAndOvershootBounds
                 boundsMovement: Flickable.FollowBounds
@@ -2291,7 +2330,7 @@ Item {
                     }
 
                     function open() {
-                        if (!closing)
+                        if (!closing && modelData)
                             tabletPanel.openCard(modelData, preview);
                     }
 
@@ -2350,13 +2389,13 @@ Item {
                             const layout = taskGrid.contentX + taskGrid.contentY + taskGrid.y + card.x + card.y;
                             return card.previewFrame();
                         }
-                        readonly property real transfer: card.modelData.workspace?.id !== root.monitor?.activeWorkspace?.id
+                        readonly property real transfer: card.modelData?.workspace?.id !== root.monitor?.activeWorkspace?.id
                             ? tabletPanel.workspaceTransfer : 0
                         readonly property var transferFrame: {
                             const stripGeometry = tabletPanel.workspaceReveal + tabletPanel.workspaceLayout + workspaceStrip.contentX;
                             return transfer > 0 ? tabletPanel.workspacePreviewBounds(card.modelData) : null;
                         }
-                        readonly property var previousFrame: tabletPanel.priorWorkspaceFrames[card.modelData.address]
+                        readonly property var previousFrame: tabletPanel.priorWorkspaceFrames[card.modelData?.address]
                         readonly property var arrivalFrame: transferFrame ?? previousFrame
                         readonly property real arrival: transferFrame ? transfer : previousFrame ? 1 - tabletPanel.workspaceReflow : 0
                         readonly property real arrivalScale: arrivalFrame
@@ -2497,142 +2536,6 @@ Item {
                 Layout.rightMargin: -(tabletPanel.width - panelContent.width) / 2
                 visible: taskGrid.visible
 
-                ListView {
-                    id: workspaceStrip
-                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 16; rightMargin: 16; bottomMargin: 8 }
-                    height: Math.max(1, tabletPanel.workspaceStripHeight - 18)
-                    readonly property real tileWidth: Math.max(155, Math.min(width * 0.48, height * 1.46))
-                    visible: root.workspaceMode || tabletPanel.workspacePulling || workspaceRecover.running
-                    transform: Translate { y: (height + 46) * (1 - tabletPanel.workspaceReveal) }
-                    orientation: ListView.Horizontal
-                    spacing: 12
-                    clip: true
-                    interactive: !tabletPanel.movingWindow && !tabletPanel.workspacePulling && !workspaceRecover.running
-                    boundsBehavior: Flickable.DragAndOvershootBounds
-                    flickDeceleration: 1150
-                    model: visible ? [...root.workspaces, null] : []
-
-                    delegate: Item {
-                        id: workspaceTile
-                        required property var modelData
-                        required property int index
-                        readonly property bool selected: modelData?.id === root.monitor?.activeWorkspace?.id
-                        readonly property bool hovering: !!modelData && tabletPanel.dropWorkspace === modelData
-                        readonly property alias dropPreview: desktopPreview
-                        readonly property alias insertPreview: insertedDesktop
-                        property real insertionSpace: tabletPanel.insertionAfter === index
-                            ? workspaceStrip.tileWidth + workspaceStrip.spacing : 0
-                        width: workspaceStrip.tileWidth + insertionSpace
-                        height: workspaceStrip.height
-
-                        Behavior on insertionSpace {
-                            NumberAnimation { duration: 275; easing.type: Easing.OutCubic }
-                        }
-
-                        ColumnLayout {
-                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                            width: workspaceStrip.tileWidth
-                            spacing: 3
-
-                            ClippingRectangle {
-                                id: desktopPreview
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                radius: 13
-                                scale: workspaceTile.hovering ? 1.075 : 1
-                                color: Theme.withAlpha(Theme.surfaceContainerHigh, 0.9)
-                                border.width: workspaceTile.hovering ? 2 : workspaceTile.selected ? 1 : 0
-                                border.color: workspaceTile.hovering ? Theme.primary : Theme.outline
-                                Behavior on scale {
-                                    NumberAnimation { duration: 210; easing.type: Easing.OutBack; easing.overshoot: 0.8 }
-                                }
-
-                                GridLayout {
-                                    id: workspaceContents
-                                    readonly property var contents: workspaceTile.modelData
-                                        ? root.windows.filter(window => window.workspace?.id === workspaceTile.modelData.id).slice(0, 4)
-                                        : []
-                                    anchors.fill: parent
-                                    anchors.margins: 6
-                                    columns: contents.length > 1 ? 2 : 1
-                                    rowSpacing: 3
-                                    columnSpacing: 3
-
-                                    Repeater {
-                                        model: workspaceContents.contents
-                                        WindowThumbnail {
-                                            required property var modelData
-                                            window: modelData
-                                            crop: true
-                                            color: "transparent"
-                                            radius: 5
-                                            Layout.fillWidth: true
-                                            Layout.fillHeight: true
-                                            Layout.preferredWidth: 1
-                                            Layout.preferredHeight: 1
-                                        }
-                                    }
-                                }
-
-                                TabletGlyph {
-                                    anchors.centerIn: parent
-                                    visible: !workspaceTile.modelData
-                                    glyph: "add"
-                                    color: Theme.surfaceText
-                                }
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                text: workspaceTile.modelData ? workspaceTile.modelData.name : qsTr("New workspace")
-                                color: Theme.surfaceText
-                                elide: Text.ElideRight
-                                font.pixelSize: 13
-                            }
-                        }
-
-                        Item {
-                            anchors { left: parent.left; leftMargin: workspaceStrip.tileWidth; top: parent.top; bottom: parent.bottom }
-                            width: workspaceTile.insertionSpace
-                            clip: true
-                            visible: width > 0
-
-                            ColumnLayout {
-                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                                width: workspaceStrip.tileWidth
-                                spacing: 3
-
-                                Rectangle {
-                                    id: insertedDesktop
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    radius: 13
-                                    color: Theme.withAlpha(Theme.surfaceContainerHigh, 0.75)
-                                    border { width: 2; color: Theme.primary }
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: String(tabletPanel.insertionTarget)
-                                    horizontalAlignment: Text.AlignHCenter
-                                    color: Theme.surfaceText
-                                    font.pixelSize: 13
-                                }
-                            }
-                        }
-
-                        TapHandler {
-                            onTapped: {
-                                if (workspaceTile.modelData)
-                                    root.switchWorkspace(root.workspaceSelector(workspaceTile.modelData));
-                                else
-                                    root.newWorkspace();
-                            }
-                        }
-                    }
-                }
-
                 TabletDock {
                     id: overviewDock
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -2645,6 +2548,148 @@ Item {
                 }
             }
         }
+        Item {
+            anchors.fill: parent
+            clip: true
+            visible: tabletPanel.taskMode && (root.workspaceMode || tabletPanel.workspacePulling || workspaceRecover.running)
+            opacity: panelContent.opacity
+
+            ListView {
+                id: workspaceStrip
+                anchors { left: parent.left; right: parent.right; leftMargin: 16; rightMargin: 16 }
+                y: parent.height - (height + 44) * tabletPanel.workspaceReveal
+                height: Math.max(1, tabletPanel.workspaceStripHeight - 18)
+                readonly property real tileWidth: Math.max(155, Math.min(width * 0.48, height * 1.46))
+                orientation: ListView.Horizontal
+                spacing: 12
+                clip: true
+                interactive: !tabletPanel.movingWindow && !tabletPanel.workspacePulling && !workspaceRecover.running
+                boundsBehavior: Flickable.DragAndOvershootBounds
+                flickDeceleration: 1150
+                model: visible ? [...root.workspaces, null] : []
+
+                delegate: Item {
+                    id: workspaceTile
+                    required property var modelData
+                    required property int index
+                    readonly property bool selected: modelData?.id === root.monitor?.activeWorkspace?.id
+                    readonly property bool hovering: !!modelData && tabletPanel.dropWorkspace === modelData
+                    readonly property alias dropPreview: desktopPreview
+                    readonly property alias insertPreview: insertedDesktop
+                    property real insertionSpace: tabletPanel.insertionAfter === index
+                        ? workspaceStrip.tileWidth + workspaceStrip.spacing : 0
+                    width: workspaceStrip.tileWidth + insertionSpace
+                    height: workspaceStrip.height
+
+                    Behavior on insertionSpace {
+                        NumberAnimation { duration: 275; easing.type: Easing.OutCubic }
+                    }
+
+                    ColumnLayout {
+                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                        width: workspaceStrip.tileWidth
+                        spacing: 3
+
+                        ClippingRectangle {
+                            id: desktopPreview
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            radius: 13
+                            scale: workspaceTile.hovering ? 1.075 : 1
+                            color: Theme.withAlpha(Theme.surfaceContainerHigh, 0.9)
+                            border.width: workspaceTile.hovering ? 2 : workspaceTile.selected ? 1 : 0
+                            border.color: workspaceTile.hovering ? Theme.primary : Theme.outline
+                            Behavior on scale {
+                                NumberAnimation { duration: 210; easing.type: Easing.OutBack; easing.overshoot: 0.8 }
+                            }
+
+                            GridLayout {
+                                id: workspaceContents
+                                readonly property var contents: workspaceTile.modelData
+                                    ? root.windows.filter(window => window.workspace?.id === workspaceTile.modelData.id).slice(0, 4)
+                                    : []
+                                anchors.fill: parent
+                                anchors.margins: 6
+                                columns: contents.length > 1 ? 2 : 1
+                                rowSpacing: 3
+                                columnSpacing: 3
+
+                                Repeater {
+                                    model: workspaceContents.contents
+                                    WindowThumbnail {
+                                        required property var modelData
+                                        window: modelData
+                                        crop: true
+                                        color: "transparent"
+                                        radius: 5
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        Layout.preferredWidth: 1
+                                        Layout.preferredHeight: 1
+                                    }
+                                }
+                            }
+
+                            TabletGlyph {
+                                anchors.centerIn: parent
+                                visible: !workspaceTile.modelData
+                                glyph: "add"
+                                color: Theme.surfaceText
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: workspaceTile.modelData ? workspaceTile.modelData.name : qsTr("New workspace")
+                            color: Theme.surfaceText
+                            elide: Text.ElideRight
+                            font.pixelSize: 13
+                        }
+                    }
+
+                    Item {
+                        anchors { left: parent.left; leftMargin: workspaceStrip.tileWidth; top: parent.top; bottom: parent.bottom }
+                        width: workspaceTile.insertionSpace
+                        clip: true
+                        visible: width > 0
+
+                        ColumnLayout {
+                            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                            width: workspaceStrip.tileWidth
+                            spacing: 3
+
+                            Rectangle {
+                                id: insertedDesktop
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                radius: 13
+                                color: Theme.withAlpha(Theme.surfaceContainerHigh, 0.75)
+                                border { width: 2; color: Theme.primary }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: String(tabletPanel.insertionTarget)
+                                horizontalAlignment: Text.AlignHCenter
+                                color: Theme.surfaceText
+                                font.pixelSize: 13
+                            }
+                        }
+                    }
+
+                    TapHandler {
+                        onTapped: {
+                            if (workspaceTile.modelData)
+                                root.switchWorkspace(root.workspaceSelector(workspaceTile.modelData));
+                            else
+                                root.newWorkspace();
+                        }
+                    }
+                }
+            }
+        }
+
         Loader {
             id: overviewPreview
             anchors.fill: parent
