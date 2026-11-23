@@ -1476,7 +1476,7 @@ Item {
         readonly property real backdropBlur: flightPhase === "drag" ? Math.min(1, dragProgress * 1.65)
             : flightPhase === "overview" || flightPhase === "minimize"
                 ? settleFromBlur + (1 - settleFromBlur) * settleProgress
-            : flightPhase === "open" ? 1 - settleProgress
+            : flightPhase === "open" ? 1
             : flightPhase ? settleFromBlur * (1 - settleProgress) : 1
 
         readonly property real workspaceStripHeight: height / 3
@@ -2055,9 +2055,16 @@ Item {
             // The captured preview and opaque wallpaper take over in the same frame.
             opacity: tabletPanel.flightPhase === "drag" || tabletPanel.flightPhase === "overview"
                 ? (tabletPanel.flightReady ? 1 : 0)
+                : tabletPanel.flightPhase === "open" ? 1
                 : tabletPanel.flightPhase === "minimize" ? tabletPanel.minimizeCoverOpacity
                 : tabletPanel.flightPhase ? tabletPanel.backdropBlur
                 : root.panel === "overview" ? panelContent.sheetOpacity : 1
+
+            Rectangle {
+                anchors.fill: parent
+                visible: tabletPanel.flightPhase === "open"
+                color: Theme.surface
+            }
 
             Image {
                 id: taskWallpaper
