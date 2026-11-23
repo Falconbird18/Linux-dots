@@ -536,8 +536,7 @@ Item {
         onTriggered: root.startMinimize()
     }
 
-    function showWindow(window) {
-        dismissPanel();
+    function activateWindow(window) {
         if (isHidden(window)) {
             const destination = workspaceSelector(monitor?.activeWorkspace);
             if (destination !== null)
@@ -1402,8 +1401,61 @@ Item {
         property rect settleTarget
         property real settleProgress: 0
         property real settleFromOpacity: 0
+        property real settleFromPath: 0
+        readonly property real pathProgress: flightPhase === "drag" ? dragProgress
+            : flightPhase === "overview" ? settleFromPath + (1 - settleFromPath) * settleProgress
+            : flightPhase === "open" ? 1 - settleProgress
+            : flightPhase === "return" ? settleFromPath * (1 - settleProgress) : 0
+
+        function mixRect(a, b, t) {
+            return Qt.rect(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
+                           a.width + (b.width - a.width) * t, a.height + (b.height - a.height) * t);
+        }
+
+        function overviewBounds(origin, card, progress) {
+            const centerProgress = Math.min(1, progress / 0.55);
+            const scale = 1 - 0.30 * (1 - Math.pow(1 - centerProgress, 2));
+            const width = origin.width * scale;
+            const height = origin.height * scale;
+            const centered = Qt.rect((origin.x + (origin.width - width) / 2) * scale + (tabletPanel.width - width) / 2 * (1 - scale),
+                                     (origin.y + (origin.height - height) / 2) * scale + (tabletPanel.height - height) / 2 * (1 - scale),
+                                     width, height);
+            const t = Math.max(0, (progress - 0.34) / 0.66);
+            return mixRect(centered, card, t * t * (3 - 2 * t));
+        }
+
+        function openCard(window, preview) {
+            if (flightPhase || leave.running)
+                return;
+            if (!window?.wayland) {
+                root.activateWindow(window);
+                root.dismissPanel();
+                return;
+            }
+            enter.stop();
+            panelContent.sheetOpacity = 1;
+            sheetOffset.x = 0;
+            sheetOffset.y = 0;
+            overviewCard = preview;
+            overviewStart = root.windowGeometry(window);
+            settleFromOpacity = 1;
+            settleProgress = 0;
+            flightPhase = "open";
+            root.overviewWindow = window;
+            root.activateWindow(window);
+            openDeadline.restart();
+            startOpenMotion();
+        }
+
+        function startOpenMotion() {
+            if (flightPhase !== "open" || !flightReady || overviewMotion.running)
+                return;
+            openDeadline.stop();
+            overviewStart = root.windowGeometry(root.overviewWindow);
+            overviewMotion.restart();
+        }
         readonly property bool flightReady: overviewPreview.item?.hasContent ?? false
-        readonly property real overviewOpacity: flightPhase === "drag" ? dragProgress
+        readonly property real overviewOpacity: flightPhase === "drag" ? Math.min(1, Math.max(0, (dragProgress - 0.16) / 0.65))
             : flightPhase === "overview" ? settleFromOpacity + (1 - settleFromOpacity) * settleProgress
             : flightPhase ? settleFromOpacity * (1 - settleProgress) : 1
 
@@ -1429,7 +1481,7 @@ Item {
                 root.panel = "overview";
             }
             if (flightPhase === "drag")
-                dragProgress = Math.min(0.86, Math.max(0, distance / 0.42));
+                dragProgress = Math.min(0.86, Math.max(0, distance / 0.34));
         }
 
         function settleFlight(phase) {
@@ -1448,6 +1500,7 @@ Item {
             }
             settleStart = preview.bounds;
             settleFromOpacity = overviewOpacity;
+            settleFromPath = pathProgress;
             settleProgress = 0;
             settleTarget = phase === "overview" ? preview.destination : overviewStart;
             if (phase === "minimize") {
@@ -1460,16 +1513,26 @@ Item {
 
         function clearFlight() {
             overviewMotion.stop();
+            openDeadline.stop();
             root.overviewWindow = null;
             overviewCard = null;
             flightPhase = "";
         }
 
         function dismissAnimated() {
-            if (!leave.running && !flightPhase) {
-                enter.stop();
-                leave.start();
+            if (leave.running || flightPhase)
+                return;
+            if (root.panel === "overview") {
+                const window = root.surfaceWindow();
+                const index = root.windows.indexOf(window);
+                const card = index >= 0 ? taskGrid.itemAtIndex(index) : null;
+                if (window?.wayland && card?.previewItem) {
+                    openCard(window, card.previewItem);
+                    return;
+                }
             }
+            enter.stop();
+            leave.start();
         }
 
         Connections {
@@ -1483,6 +1546,7 @@ Item {
                 enter.stop();
                 if (root.panel === "overview" && root.overviewWindow) {
                     panelContent.sheetOpacity = 1;
+                    sheetOffset.x = 0;
                     sheetOffset.y = 0;
                     Qt.callLater(() => {
                         if (!root.overviewWindow || root.panel !== "overview")
@@ -1506,8 +1570,10 @@ Item {
         Item {
             anchors.fill: parent
             visible: tabletPanel.taskMode
-            opacity: !tabletPanel.flightPhase || (tabletPanel.flightReady
-                && (tabletPanel.dragProgress > 0 || tabletPanel.flightPhase !== "drag")) ? 1 : 0
+            opacity: tabletPanel.flightPhase === "open" ? 1
+                : tabletPanel.flightPhase ? (tabletPanel.flightReady
+                    && (tabletPanel.dragProgress > 0 || tabletPanel.flightPhase !== "drag") ? 1 : 0)
+                : root.panel === "overview" ? panelContent.sheetOpacity : 1
 
             Rectangle {
                 anchors.fill: parent
@@ -1546,20 +1612,29 @@ Item {
             width: root.homeWidth(parent.width, parent.height)
             spacing: 14
             property real sheetOpacity: 1
-            opacity: sheetOpacity * (tabletPanel.flightPhase && !tabletPanel.flightReady ? 0 : tabletPanel.overviewOpacity)
+            opacity: sheetOpacity * (tabletPanel.flightPhase === "drag" && !tabletPanel.flightReady
+                ? 0 : tabletPanel.overviewOpacity)
             enabled: !leave.running && !root.overviewWindow
+            focus: root.panel === "overview"
+            Keys.onEscapePressed: tabletPanel.dismissAnimated()
             transform: Translate { id: sheetOffset }
 
             ParallelAnimation {
                 id: enter
                 NumberAnimation {
                     target: panelContent; property: "sheetOpacity"
-                    from: 0; to: 1; duration: 175
+                    from: 0; to: 1; duration: root.panel === "overview" ? 290 : 175
+                    easing.type: Easing.OutCubic
+                }
+                NumberAnimation {
+                    target: sheetOffset; property: "x"
+                    from: root.panel === "overview" ? -tabletPanel.width * 0.22 : 0
+                    to: 0; duration: 335
                     easing.type: Easing.OutCubic
                 }
                 NumberAnimation {
                     target: sheetOffset; property: "y"
-                    from: 20; to: 0; duration: 270
+                    from: root.panel === "overview" ? 0 : 20; to: 0; duration: 270
                     easing.type: Easing.OutQuart
                 }
             }
@@ -1567,51 +1642,30 @@ Item {
             ParallelAnimation {
                 id: leave
                 NumberAnimation {
-                    target: panelContent; property: "sheetOpacity"; to: 0; duration: 145
+                    target: panelContent; property: "sheetOpacity"; to: 0
+                    duration: root.panel === "overview" ? 260 : 145
                     easing.type: Easing.InQuad
                 }
                 NumberAnimation {
-                    target: sheetOffset; property: "y"; to: 14; duration: 145
+                    target: sheetOffset; property: "x"
+                    to: root.panel === "overview" ? -tabletPanel.width * 0.22 : 0
+                    duration: root.panel === "overview" ? 260 : 145
+                    easing.type: Easing.InCubic
+                }
+                NumberAnimation {
+                    target: sheetOffset; property: "y"; to: root.panel === "overview" ? 0 : 14; duration: 145
                     easing.type: Easing.InQuad
                 }
                 onFinished: root.dismissPanel()
             }
 
-            RowLayout {
-                visible: root.panel !== "launcher" || !!root.activeFolder
-                Layout.fillWidth: true
-
-                Text {
-                    Layout.fillWidth: true
-                    // text: root.panel === "overview" ? qsTr("Exposé")
-                    //      : root.panel === "workspaces" ? qsTr("Workspaces")
-                    //      : root.activeFolder?.name ?? ""
-                    color: tabletPanel.taskMode ? "#ffffff" : Theme.surfaceText
-                    style: tabletPanel.taskMode ? Text.Outline : Text.Normal
-                    styleColor: "#77000000"
-                    font.pixelSize: 34
-                    font.weight: Font.DemiBold
-                }
-
-                // TabletIconButton {
-                //     visible: tabletPanel.taskMode
-                //     iconName: root.panel === "overview" ? "space_dashboard" : "view_quilt"
-                //     // Accessible.name: root.panel === "overview" ? qsTr("Workspaces") : qsTr("Exposé")
-                //     onClicked: {
-                //         if (root.panel === "overview")
-                //             root.openWorkspaces();
-                //         else
-                //             root.panel = "overview";
-                //     }
-                // }
-
-                TabletIconButton {
-                    visible: root.panel !== "launcher"
-                    iconName: "close"
-                    Accessible.name: qsTr("Close")
-                    onClicked: tabletPanel.dismissAnimated()
-                    Keys.onEscapePressed: tabletPanel.dismissAnimated()
-                }
+            TabletIconButton {
+                visible: root.panel === "workspaces"
+                Layout.alignment: Qt.AlignRight
+                iconName: "close"
+                Accessible.name: qsTr("Close workspaces")
+                onClicked: tabletPanel.dismissAnimated()
+                Keys.onEscapePressed: tabletPanel.dismissAnimated()
             }
 
             RowLayout {
@@ -1840,7 +1894,7 @@ Item {
                         if (closing)
                             return;
                         if (!workspaceMode)
-                            root.showWindow(modelData);
+                            tabletPanel.openCard(modelData, preview);
                         else if (modelData)
                             root.switchWorkspace(root.workspaceSelector(modelData));
                         else
@@ -1890,8 +1944,14 @@ Item {
                         id: cardSurface
                         anchors.fill: parent
                         anchors.margins: card.workspaceMode ? 14 : taskGrid.portrait ? 7 : 10
-                        transform: Translate { y: card.displacement }
-                        opacity: 1 - Math.min(0.72, Math.abs(card.displacement) / Math.max(1, card.height))
+                        readonly property real removalProgress: Math.min(1, -card.displacement / Math.max(1, card.height))
+                        scale: 1 - 0.28 * removalProgress
+                        transform: Translate {
+                            x: !card.workspaceMode && tabletPanel.flightPhase && card.modelData !== root.overviewWindow
+                                ? -taskGrid.width * 0.22 * (1 - tabletPanel.overviewOpacity) : 0
+                            y: card.displacement
+                        }
+                        opacity: 1 - 0.85 * removalProgress
 
                         ColumnLayout {
                             anchors.fill: parent
@@ -1921,20 +1981,11 @@ Item {
                                     font.pixelSize: 16
                                     font.weight: Font.DemiBold
                                 }
-
-                                TabletIconButton {
-                                    visible: !card.workspaceMode
-                                    Layout.preferredWidth: 36
-                                    Layout.preferredHeight: 36
-                                    iconName: "close"
-                                    Accessible.name: qsTr("Close window")
-                                    onClicked: card.close()
-                                }
                             }
 
                             ClippingRectangle {
                                 id: preview
-                                opacity: root.overviewWindow === card.modelData && !card.workspaceMode ? 0 : 1
+                                opacity: root.overviewWindow === card.modelData && !card.workspaceMode && tabletPanel.flightReady ? 0 : 1
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 radius: 18
@@ -2039,6 +2090,7 @@ Item {
             id: overviewPreview
             anchors.fill: parent
             active: root.available && root.panel === "overview" && !!root.overviewWindow
+            onLoaded: tabletPanel.startOpenMotion()
 
             sourceComponent: Item {
                 id: flight
@@ -2049,15 +2101,11 @@ Item {
                         tabletPanel.overviewCard.width, tabletPanel.overviewCard.height)
                     : Qt.rect(origin.x + origin.width * 0.18, origin.y - origin.height * 0.10,
                               origin.width * 0.64, origin.height * 0.64)
-                readonly property bool dragging: tabletPanel.flightPhase === "drag"
-                readonly property rect from: dragging ? origin : tabletPanel.settleStart
-                readonly property rect to: dragging ? destination : tabletPanel.settleTarget
-                readonly property real progress: dragging ? tabletPanel.dragProgress : tabletPanel.settleProgress
-                readonly property rect bounds: Qt.rect(
-                    from.x + (to.x - from.x) * progress,
-                    from.y + (to.y - from.y) * progress,
-                    from.width + (to.width - from.width) * progress,
-                    from.height + (to.height - from.height) * progress)
+                readonly property rect bounds: tabletPanel.flightPhase === "minimize"
+                    ? tabletPanel.mixRect(tabletPanel.settleStart, tabletPanel.settleTarget, tabletPanel.settleProgress)
+                    : tabletPanel.overviewBounds(origin, destination, tabletPanel.pathProgress)
+
+                onHasContentChanged: tabletPanel.startOpenMotion()
 
                 WindowThumbnail {
                     id: flightThumbnail
@@ -2074,13 +2122,19 @@ Item {
             }
         }
 
+        Timer {
+            id: openDeadline
+            interval: 200
+            onTriggered: root.dismissPanel()
+        }
+
         NumberAnimation {
             id: overviewMotion
             target: tabletPanel
             property: "settleProgress"
             from: 0
             to: 1
-            duration: tabletPanel.flightPhase === "overview" ? 240 : 220
+            duration: tabletPanel.flightPhase === "overview" || tabletPanel.flightPhase === "open" ? 310 : 240
             easing.type: Easing.OutCubic
             onFinished: {
                 const phase = tabletPanel.flightPhase;

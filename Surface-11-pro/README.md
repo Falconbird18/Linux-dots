@@ -90,15 +90,14 @@ home-screen apps move to later pages and existing pins fill the remaining slots.
 | Swipe up on the desktop, starting above the bottom edge | Open the searchable app drawer |
 | Pull down from the top center | Open Notifications |
 | Pull down from the top right | Open Dux Quick Settings |
-| Swipe up briefly from the very bottom while in an app | Minimize the current window |
-| Swipe up slowly from the very bottom while in an app | The window follows your finger and settles into its Exposé card on release |
+| Swipe up quickly or past one-third of the screen from the bottom edge | Minimize the current window |
+| Swipe up slowly from the bottom edge and release within the first third | The window follows your finger and settles into its Exposé card on release |
 | Swipe up from the very bottom on the desktop | Open Exposé |
 | Swipe a window card up | Close that window |
 | Tap the bottom handle | Browse workspace previews or create a workspace |
 | Swipe sideways along the bottom edge | Switch to the neighboring workspace |
 
-Exposé shows a grid of windows over the wallpaper. Tap a card to return to its
-window. The workspace picker shows one large preview at a time. Swipe to
+Exposé shows a grid of windows over the wallpaper. Tap a card to expand its window back onto the screen. Swipe up on a card to close it. The workspace picker shows one large preview at a time. Swipe to
 browse and tap a preview to switch. Hidden windows use a Hyprland special
 workspace and are moved back when tablet mode ends. Gestures use the Surface
 touch observer from the touch setup. The three-finger horizontal swipe still

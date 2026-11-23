@@ -65,11 +65,14 @@ class Gestures(unittest.TestCase):
                 self.assertIsNone(self.event('move', 0, y=end, now=0.3))
                 self.assertEqual(self.event('up', 0, now=0.4), action)
 
-    def test_bottom_swipe_distinguishes_short_and_slow_gestures(self):
+    def test_bottom_swipe_uses_speed_and_distance(self):
         for end_y, duration, action in (
             (0.90, 0.2, 'bottom'),
             (0.90, 0.7, 'bottom-overview'),
-            (0.60, 0.9, 'bottom-overview'),
+            (0.74, 0.4, 'bottom'),
+            (0.74, 0.9, 'bottom-overview'),
+            (0.67, 1.2, 'bottom-overview'),
+            (0.65, 1.2, 'bottom'),
             (0.97, 0.7, None),
         ):
             with self.subTest(end_y=end_y, duration=duration):

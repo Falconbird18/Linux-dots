@@ -46,12 +46,13 @@ class Swipe:
                 if kind == 'up' and start and last:
                     dx, dy = last[0] - start[0], last[1] - start[1]
                     duration = now - self.started
-                    slow = duration >= 0.45
-                    minimum_lift = 0.055 if slow else 0.07
-                    if (start[1] >= 0.94 and -dy >= minimum_lift
-                            and (self.bottom_drag or -dy >= 2 * abs(dx))):
+                    lift = -dy
+                    fast = lift >= 0.42 * duration
+                    minimum_lift = 0.07 if fast else 0.055
+                    if (start[1] >= 0.94 and lift >= minimum_lift
+                            and (self.bottom_drag or lift >= 2 * abs(dx))):
                         self.bottom_drag = False
-                        return 'bottom-overview' if slow else 'bottom'
+                        return 'bottom' if fast or lift >= 1 / 3 else 'bottom-overview'
                     if self.bottom_drag:
                         self.cancel_bottom_drag()
                         return None
