@@ -128,6 +128,18 @@ class Gestures(unittest.TestCase):
                 self.event('move', 0, x=end_x, y=end_y, now=0.3)
                 self.assertEqual(self.event('up', 0, now=0.4), action)
 
+    def test_horizontal_swipes_for_expose_workspace_mode(self):
+        for x, y, end_x, end_y, expected in (
+            (0.70, 0.45, 0.40, 0.47, 'workspace-swipe-next'),
+            (0.38, 0.45, 0.70, 0.43, 'workspace-swipe-previous'),
+            (0.70, 0.86, 0.40, 0.86, None),
+            (0.70, 0.45, 0.40, 0.68, None),
+        ):
+            with self.subTest(x=x, y=y, end_x=end_x, end_y=end_y):
+                self.event('down', 0, x=x, y=y, now=0)
+                self.event('move', 0, x=end_x, y=end_y, now=0.25)
+                self.assertEqual(self.event('up', 0, now=0.34), expected)
+
     def test_taps_slow_diagonal_multitouch_and_cancel_do_not_open_panels(self):
         self.event('down', 0)
         self.assertIsNone(self.event('up', 0))

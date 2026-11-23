@@ -66,6 +66,8 @@ class Swipe:
                             return 'workspace-next' if dx < 0 else 'workspace-previous'
                         if x >= 0.94 and 0.35 <= y <= 0.65 and dx <= -0.16:
                             return 'settings-edge'
+                        if 0.10 <= x <= 0.86 and 0.12 <= y <= 0.79 and abs(dx) >= 0.18:
+                            return 'workspace-swipe-next' if dx < 0 else 'workspace-swipe-previous'
                     if dy >= 0.16 and dy >= 2 * abs(dx) and 0.32 <= x <= 0.68:
                         if y <= 0.06:
                             return 'notifications-top'
