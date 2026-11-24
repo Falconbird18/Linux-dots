@@ -18,6 +18,27 @@ class Gestures(unittest.TestCase):
         for key in range(count):
             self.event('down', key)
 
+    def test_observer_only_reports_short_single_finger_taps(self):
+        taps = []
+        self.swipe = effects.Swipe(tap=lambda x, y: taps.append((x, y)))
+        self.event('down', 0, 0.4, 0.6, now=0)
+        self.event('move', 0, 0.405, 0.6, now=0.05)
+        self.event('up', 0, now=0.12)
+        self.assertEqual(taps, [(0.405, 0.6)])
+
+        self.event('down', 0)
+        self.event('move', 0, 0.55, now=0.15)
+        self.event('move', 0, 0.5, now=0.2)
+        self.event('up', 0, now=0.25)
+        self.event('down', 0)
+        self.event('up', 0, now=0.48)
+        self.event('down', 0)
+        self.event('cancel', 0, now=0.2)
+        self.fingers(2)
+        self.event('up', 0, now=0.2)
+        self.event('up', 1, now=0.21)
+        self.assertEqual(taps, [(0.405, 0.6)])
+
     def move(self, x, y=0.5, now=0.4):
         return [self.event('move', key, x, y, now) for key in range(3)]
 

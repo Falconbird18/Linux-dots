@@ -11,8 +11,9 @@ import time
 
 
 class Swipe:
-    def __init__(self, track=lambda distance: None):
+    def __init__(self, track=lambda distance: None, tap=lambda x, y: None):
         self.track = track
+        self.tap = tap
         self.bottom_drag = False
         self.workspace_down = False
         self.points = {}
@@ -20,6 +21,7 @@ class Swipe:
         self.started = 0
         self.blocked = False
         self.single_origin = None
+        self.tap_candidate = False
 
     def event(self, event, now):
         kind, key = event['kind'], event['id']
@@ -28,9 +30,11 @@ class Swipe:
                 self.started = now
                 self.blocked = False
                 self.single_origin = (event['x'], event['y'])
+                self.tap_candidate = True
             else:
                 self.cancel_bottom_drag()
                 self.single_origin = None
+                self.tap_candidate = False
             self.points[key] = (event['x'], event['y'])
             if len(self.points) == 3:
                 self.origins = self.points.copy()
@@ -65,6 +69,9 @@ class Swipe:
                     if self.bottom_drag:
                         self.cancel_bottom_drag()
                         return None
+                    if self.tap_candidate and duration <= 0.35:
+                        self.tap(*last)
+                        return None
                     if duration > 0.55:
                         return None
                     x, y = start
@@ -87,6 +94,7 @@ class Swipe:
                 x, y = self.single_origin
                 lift = y - event['y']
                 sideways = abs(event['x'] - x)
+                self.tap_candidate &= max(sideways, abs(lift)) <= 0.012
                 if self.bottom_drag or (not self.workspace_down and y >= 0.94 and lift >= 0.015 and lift >= 2 * sideways):
                     self.bottom_drag = True
                     self.track(max(0, lift))
@@ -143,20 +151,13 @@ def main():
     os.chmod(path, 0o600)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     tablet_home = TabletHome(path.parent)
-    swipe = Swipe(tablet_home.track)
+    swipe = Swipe(tablet_home.track, lambda x, y: tablet_home.send(tap=[x, y]))
     try:
         while True:
             event = json.loads(receiver.recv(4096))
             print(json.dumps(event), flush=True)
             direction = swipe.event(event, time.monotonic())
-            if direction in ('+1', '-1'):
-                # Plugin suppresses events while the secure session lock is active.
-                result = subprocess.run(['hyprctl', 'eval',
-                                         'hl.dispatch(hl.dsp.focus({workspace="' + direction + '"}))'],
-                                        text=True, capture_output=True, timeout=3)
-                if result.returncode or result.stdout.strip() != 'ok':
-                    print('Workspace swipe failed', file=sys.stderr, flush=True)
-            elif direction and not tablet_home.send(action=direction):
+            if direction and not tablet_home.send(action=direction):
                 try:
                     subprocess.run(['dms', 'ipc', 'call', 'tablet-home', 'gesture', direction],
                                    capture_output=True, timeout=2)

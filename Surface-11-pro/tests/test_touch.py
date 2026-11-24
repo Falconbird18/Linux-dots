@@ -137,7 +137,7 @@ class KeyboardStartup(unittest.TestCase):
         keyboard.terminate.assert_called_once()
         effects.terminate.assert_called_once()
 
-    def test_desktop_never_starts_keyboard_or_feedback(self):
+    def test_desktop_starts_touch_gestures_without_keyboard(self):
         with patch.object(touch, 'write_tablet_mode'), \
              patch.object(touch, 'input_modes', return_value=(False, False)), \
              patch.object(touch, 'set_dock_autohide', return_value=True), \
@@ -147,7 +147,7 @@ class KeyboardStartup(unittest.TestCase):
              patch.object(touch.time, 'sleep', side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 touch.main()
-            start.assert_not_called()
+            start.assert_called_once_with(['qs', '-p', str(Path(touch.__file__).with_name('touch-effects.qml'))])
 
 
 if __name__ == '__main__':

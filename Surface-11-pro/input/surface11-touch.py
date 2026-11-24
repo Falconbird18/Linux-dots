@@ -155,11 +155,8 @@ def main():
                     dock_check = now + 5
             if effects and effects.poll() is not None:
                 effects = None
-            if tablet and effects is None:
+            if effects is None:
                 effects = subprocess.Popen(['qs', '-p', str(Path(__file__).with_name('touch-effects.qml'))])
-            elif not tablet and effects is not None:
-                stop_process(effects)
-                effects = None
             if child and child.poll() is not None:
                 print(f'{"Dux keyboard" if native else "Squeekboard"} exited: {child.returncode}', flush=True)
                 native_failed |= native
