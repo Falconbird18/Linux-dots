@@ -100,7 +100,7 @@ This installs Squeekboard, Quickshell and build tools, enables the session-scope
 `surface11-touch` service, and maps the built-in touch and pen input to `eDP-1`.
 Auto-rotation continues to manage their transforms. The service checks hardware
 once per second, ignoring keyd virtual devices, power/volume buttons and
-consumer-control interfaces. A usable typing keyboard disables tablet behavior;
+consumer-control interfaces. A usable typing keyboard disables the on-screen keyboard;
 folding the Surface cover also works when the session can query its switch.
 
 In tablet mode:
@@ -110,6 +110,9 @@ In tablet mode:
   to hide it. Pressing Enter while the field retains focus may keep it open.
 - The mouse cursor is hidden. Reconnecting the keyboard restores the cursor
   and stops the desktop keyboard. The Dux dock auto-hides in both modes.
+
+With or without a keyboard attached:
+
 - Subtle 20-pixel outline rings track contacts at 28% opacity and fade within
   140 ms when released. Their overlay
   has an empty input region, so it cannot capture taps or take keyboard focus.
@@ -117,6 +120,11 @@ In tablet mode:
   workspace. Fingers must arrive together and move horizontally roughly 12% of
   the screen. Small movements, vertical swipes, pinches, and four-finger gestures
   do not switch workspaces. Each gesture switches once until all fingers lift.
+- In Dux Settings → Plugins → Tablet Home, choose **Only in tablet mode**,
+  **Always, with the tablet bar**, or **Always, with the desktop bar**.
+  Tablet Home hides the desktop dock and widgets in all three modes whenever
+  it is visible. The same settings page controls the app grid and the bottom
+  gesture bar’s fade.
 
 The installer enables Squeekboard's required accessibility setting and sets a US
 layout only if no input layouts exist. It also enables native Wayland IME v3 in
@@ -128,7 +136,7 @@ own keyboard button beside the password field.
 
 `input/touch-observer.cpp` is a small local Hyprland plugin. It only forwards
 built-in touchscreen events to a private user-runtime socket; it never grabs raw
-input devices or cancels/modifies Hyprland's touch events. A tablet-only Quickshell
+input devices or cancels/modifies Hyprland's touch events. A session-scoped Quickshell
 process draws the rings and recognizes swipes. Applications still receive their
 normal touch stream, including multi-finger input. Locked sessions do not forward
 events or switch workspaces. The built-in **edge** workspace gesture remains
@@ -147,6 +155,20 @@ Check `systemctl --user status surface11-touch.service`,
 and compiles the observer using already installed dependencies; the normal touch
 command also installs missing packages. A configuration reload restarts the
 helper so cursor, keyboard and feedback state follow the current hardware mode.
+
+### Power button and tablet lock
+
+Run `bash install-surface11.sh power-button` and enable Tablet Home in Dux
+Settings → Plugins. Tap the power button to turn the display on or off. Hold
+it for about a second for Screenshot, Lock screen, Suspend, Restart, and Shut
+down. Screenshot saves the full built-in display to the Screenshots folder in
+Pictures. Hyprland must report that the menu is gone before capture begins.
+
+Tablet Home locks the Wayland session after the display has been off for one
+minute. Set a 6–12 digit PIN in Tablet Home’s plugin settings to unlock with
+the touch keypad. The lock also accepts your Linux account password through the
+full touch keyboard. The PIN is stored as a salted verifier in the user’s
+configuration directory.
 
 Hardware-free checks:
 

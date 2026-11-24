@@ -14,7 +14,7 @@ Usage: bash install-surface11.sh [install|status|cameras|camera-policy|quality|c
   bluetooth     Install/repair Intel PCIe Bluetooth and enable BlueZ at boot.
   rotation      Install/repair smooth Hyprland auto-rotation independently.
   touch         Install/repair tablet keyboard, touchscreen navigation and Dux Tablet Home.
-  power-button  Tap to toggle the built-in display, hold for five seconds to shut down.
+  power-button  Tap to toggle the built-in display, hold to open the power menu.
   howdy         Install Howdy and its Dux setup plugin.
   camera-quality [natural|balanced|detail]
                 Update only image processing, with live checks and rollback.
@@ -63,6 +63,21 @@ for helper in \
   input/keyboard/virtual-keyboard-unstable-v1.xml \
   input/tabletHome/plugin.json \
   input/tabletHome/TabletHome.qml \
+  input/tabletHome/TabletHomeSettings.qml \
+  input/tabletHome/TabletOverview.qml \
+  input/tabletHome/TabletMotion.qml \
+  input/tabletHome/TabletLauncher.qml \
+  input/tabletHome/TabletBackdrop.qml \
+  input/tabletHome/TabletLock.qml \
+  input/tabletHome/TabletLockCover.qml \
+  input/tabletHome/TabletPowerMenu.qml \
+  input/tabletHome/WindowThumbnail.qml \
+  input/tabletHome/TabletGlyph.qml \
+  input/tabletHome/TabletIconButton.qml \
+  input/tabletHome/TabletWidget.qml \
+  input/tabletHome/TabletAppTile.qml \
+  input/tabletHome/pin.py \
+  input/tabletHome/screenshot.py \
   input/tabletHome/HomeButton.qml \
   input/touch.lua \
   input/setup-autorotation.sh \

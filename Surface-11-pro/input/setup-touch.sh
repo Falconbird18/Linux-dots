@@ -24,7 +24,9 @@ install -Dm644 "$SCRIPT_DIR/keyboard/Keyboard.qml" "$HOME/.local/lib/surface11/k
 bash "$SCRIPT_DIR/keyboard/build.sh" "$HOME/.local/lib/surface11/keyboard/keyboard"
 bash "$SCRIPT_DIR/build-touch-observer.sh" "$HOME/.local/lib/surface11/touch-observer.so"
 install -Dm644 "$SCRIPT_DIR/touch.lua" "$config_home/hypr/surface11-touch.lua"
-for file in plugin.json TabletHome.qml HomeButton.qml; do
+for file in plugin.json pin.py screenshot.py HomeButton.qml TabletHome.qml TabletHomeSettings.qml \
+    TabletOverview.qml TabletMotion.qml TabletLauncher.qml TabletBackdrop.qml TabletLock.qml TabletLockCover.qml TabletPowerMenu.qml WindowThumbnail.qml \
+    TabletGlyph.qml TabletIconButton.qml TabletWidget.qml TabletAppTile.qml; do
     install -Dm644 "$SCRIPT_DIR/tabletHome/$file" "$config_home/dms/plugins/tabletHome/$file"
 done
 python3 - "$config" <<'PY'
@@ -90,4 +92,4 @@ if ! command -v squeekboard >/dev/null; then
 fi
 echo 'Touch setup installed. Detach the keyboard and tap a Wayland text field.'
 echo 'Dux lock screen: tap the keyboard button beside the password field.'
-echo 'Tablet Home: enable it once in Dux Settings > Plugins. The app grid appears on your desktop in tablet mode.'
+echo 'Tablet Home: enable it once in Dux Settings > Plugins, where you can also configure the app grid.'
