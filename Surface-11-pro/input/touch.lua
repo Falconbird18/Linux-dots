@@ -10,6 +10,8 @@ hl.config({
 })
 -- Remove the old forced-show shortcut; text-input focus owns keyboard visibility.
 hl.unbind("SUPER + CTRL + K")
+-- The screenshot waits for this surface to unmap. Avoid a retained fade-out frame.
+hl.layer_rule({ match = { namespace = "^surface11-tablet-power-menu$" }, no_anim = true })
 local observer = os.getenv("HOME") .. "/.local/lib/surface11/touch-observer.so"
 local file = io.open(observer, "r")
 if file then

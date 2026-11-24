@@ -13,7 +13,7 @@ Run commands from this folder as your desktop user; privileged steps request sud
 | Adjust camera processing | `bash install-surface11.sh camera-quality natural` | Small, checked update with automatic rollback |
 | Restore previous camera processing | `bash install-surface11.sh camera-quality balanced` | Original luminance and color filtering |
 | Set up tablet mode | `bash install-surface11.sh touch` | Keyboard, gestures, touch feedback and the Dux Tablet Home plugin |
-| Set up the power button | `bash install-surface11.sh power-button` | Tap to toggle the built-in display in Hyprland. Hold for five seconds to shut down. |
+| Set up the power button | `bash install-surface11.sh power-button` | Tap to toggle the built-in display. Hold to open the Tablet Home power menu. |
 | Set up Howdy | `bash install-surface11.sh howdy` | Install Howdy and its Dux camera preview and enrollment plugin. |
 | Repair rotation | `bash install-surface11.sh rotation` | SensorProxy and Hyprland rotation |
 | Repair Bluetooth | `bash install-surface11.sh bluetooth` | BlueZ and controller setup |

@@ -6,6 +6,8 @@ service=surface11-power-button.service
 
 command -v hyprctl >/dev/null || { echo 'Install Hyprland first.' >&2; exit 1; }
 command -v python3 >/dev/null || sudo pacman -S --needed python
+command -v grim >/dev/null && command -v xdg-user-dir >/dev/null && command -v notify-send >/dev/null ||
+  sudo pacman -S --needed grim xdg-user-dirs libnotify
 
 # Grant the logged-in seat access only to the Surface power-key input node.
 sudo install -d -m755 /etc/udev/rules.d /etc/systemd/logind.conf.d
@@ -25,7 +27,7 @@ PartOf=hyprland-session.target
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=/usr/bin/python3 "%h/.local/lib/surface11/power-button.py"
+ExecStart=/usr/bin/systemd-inhibit --what=handle-power-key --mode=block --who=surface11-power-button --why="Handle Surface power-button taps and holds" /usr/bin/python3 "%h/.local/lib/surface11/power-button.py"
 Restart=on-failure
 RestartSec=3
 
@@ -41,7 +43,7 @@ fi
 sudo tee /etc/systemd/logind.conf.d/90-surface11-power-button.conf >/dev/null <<'CONF'
 [Login]
 HandlePowerKey=ignore
-HandlePowerKeyLongPress=poweroff
+HandlePowerKeyLongPress=ignore
 CONF
 sudo systemctl reload systemd-logind.service
 
@@ -50,4 +52,4 @@ if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] || systemctl --user is-active --qui
 else
   echo 'Display toggling starts at the next Hyprland login.'
 fi
-echo 'Power button configured: tap to toggle the built-in display, hold for five seconds to shut down.'
+echo 'Power button configured: tap to toggle the display, hold to open the power menu.'
