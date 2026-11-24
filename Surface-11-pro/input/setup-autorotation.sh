@@ -16,8 +16,8 @@ esac
 command -v hyprctl >/dev/null || { echo 'Install Hyprland first.' >&2; exit 1; }
 config="$config_home/hypr/hyprland.lua"
 [[ -f $config ]] || { echo "Expected Lua Hyprland configuration: $config" >&2; exit 1; }
-if ! pacman -Q iio-sensor-proxy python coreutils >/dev/null 2>&1; then
-  sudo pacman -S --needed iio-sensor-proxy python coreutils
+if ! pacman -Q iio-sensor-proxy python coreutils grim quickshell >/dev/null 2>&1; then
+  sudo pacman -S --needed iio-sensor-proxy python coreutils grim quickshell
 fi
 # The Surface SAM HID transport cannot fetch input reports on demand. With the
 # firmware's on-change threshold, stationary sensors time out and supply bogus
@@ -34,6 +34,8 @@ elif ! systemctl is-active --quiet iio-sensor-proxy.service; then
   sudo systemctl start iio-sensor-proxy.service
 fi
 install -Dm644 "$SCRIPT_DIR/surface11-autorotate.py" "$HOME/.local/lib/surface11/autorotate.py"
+install -Dm644 "$SCRIPT_DIR/rotation-transition.qml" "$HOME/.local/lib/surface11/rotation-transition.qml"
+install -Dm644 "$SCRIPT_DIR/tabletHome/TabletMotion.qml" "$HOME/.local/lib/surface11/TabletMotion.qml"
 mkdir -p "$unit_dir"
 cat > "$unit_dir/surface11-autorotate.service" <<'UNIT'
 [Unit]
@@ -61,8 +63,10 @@ s = p.read_text()
 begin = '-- SURFACE11_AUTOROTATE_BEGIN'
 end = '-- SURFACE11_AUTOROTATE_END'
 hook = begin + '''
+hl.layer_rule({ match = { namespace = "^surface11-rotation$" }, no_anim = true })
+
 hl.on("hyprland.start", function()
-    hl.exec_cmd("sh -c 'systemctl --user import-environment HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR && systemctl --user restart surface11-autorotate.service'")
+    hl.exec_cmd("sh -c 'systemctl --user import-environment HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR WAYLAND_DISPLAY && systemctl --user restart surface11-autorotate.service'")
 end)
 
 hl.on("config.reloaded", function()

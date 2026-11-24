@@ -83,6 +83,7 @@ for helper in \
   input/setup-autorotation.sh \
   input/81-surface11-accelerometer.rules \
   input/surface11-autorotate.py \
+  input/rotation-transition.qml \
   kernel/build-linux-kernel.sh \
   kernel/apply-kernel-patches.sh \
   kernel/ensure-camera-module.sh \

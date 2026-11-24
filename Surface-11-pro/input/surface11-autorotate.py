@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Debounce Surface orientation from SensorProxy and apply it to Hyprland."""
 import fcntl
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import re
 import selectors
 import signal
 import subprocess
+import tempfile
 import time
 
 TRANSFORMS = {'normal': 0, 'left-up': 1, 'bottom-up': 2, 'right-up': 3}
@@ -82,6 +84,54 @@ def apply_rotation(panel, transform, rotate_panel):
         raise RuntimeError(f'Hyprland rejected rotation: {reply.strip()}')
 
 
+@contextmanager
+def rotation_overlay(panel, previous, target):
+    scene = Path(__file__).with_name('rotation-transition.qml')
+    runtime = os.environ.get('XDG_RUNTIME_DIR')
+    if not scene.is_file() or not runtime or previous not in range(4) or target not in range(4):
+        yield None
+        return
+    angle = ((target - previous + 1) % 4 - 1) * 90
+    try:
+        temporary = tempfile.TemporaryDirectory(prefix='surface11-rotation-', dir=runtime)
+    except OSError:
+        yield None
+        return
+    with temporary as folder:
+        snapshot = Path(folder) / 'screen.png'
+        ready = Path(folder) / 'ready'
+        signal = Path(folder) / 'state'
+        overlay = None
+        try:
+            signal.write_text('waiting')
+            subprocess.run(['grim', '-o', panel, '-s', '1', str(snapshot)],
+                           check=True, capture_output=True, timeout=0.7)
+            overlay = subprocess.Popen(['qs', '-p', str(scene)], env={
+                **os.environ,
+                'SURFACE_ROTATION_PANEL': panel,
+                'SURFACE_ROTATION_FOLDER': folder,
+                'SURFACE_ROTATION_ANGLE': str(angle),
+            })
+            deadline = time.monotonic() + 0.8
+            while not ready.exists() and overlay.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if overlay is not None and not ready.exists():
+            overlay.kill()
+            overlay.wait()
+            overlay = None
+        try:
+            yield signal if ready.exists() and overlay is not None and overlay.poll() is None else None
+        finally:
+            if overlay is not None:
+                try:
+                    overlay.wait(timeout=0.8)
+                except subprocess.TimeoutExpired:
+                    overlay.kill()
+                    overlay.wait()
+
+
 def reconcile_rotation(transform, applied):
     monitors = json.loads(hypr('-j', 'monitors'))
     panel = next((m for m in monitors if m['name'].startswith('eDP-')
@@ -90,10 +140,14 @@ def reconcile_rotation(transform, applied):
         return None
     desired = panel['name'], transform
     rotate_panel = panel.get('transform') != transform
-    if rotate_panel or applied != desired:
-        apply_rotation(*desired, rotate_panel)
-        if rotate_panel:
-            print(f'Rotated {desired[0]} to transform {desired[1]}', flush=True)
+    if rotate_panel:
+        with rotation_overlay(panel['name'], panel.get('transform'), transform) as signal:
+            apply_rotation(*desired, True)
+            if signal is not None:
+                signal.write_text('rotated')
+        print(f'Rotated {desired[0]} to transform {desired[1]}', flush=True)
+    elif applied != desired:
+        apply_rotation(*desired, False)
     return desired
 
 

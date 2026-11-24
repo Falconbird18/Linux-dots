@@ -1,6 +1,8 @@
 """Run with python3 -m unittest discover -s Surface-11-pro/tests -p 'test_autorotate.py'."""
+from contextlib import nullcontext
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -140,6 +142,20 @@ class RotationTests(unittest.TestCase):
         self.assertIn('touchdevice={output="eDP-1", transform=3}', lua)
         rotation.reconcile_rotation(3, applied)
         self.assertEqual(ipc.call_count, 3)
+
+    @patch.object(rotation, 'hypr', return_value='[{"name":"eDP-1","transform":0}]')
+    def test_rotation_proceeds_with_or_without_an_overlay(self, _):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / 'state'
+            for signal in (state, None):
+                with self.subTest(overlay_available=signal is not None):
+                    with (patch.object(rotation, 'rotation_overlay', return_value=nullcontext(signal)) as overlay,
+                          patch.object(rotation, 'apply_rotation') as apply):
+                        self.assertEqual(rotation.reconcile_rotation(1, ('eDP-1', 0)), ('eDP-1', 1))
+                    overlay.assert_called_once_with('eDP-1', 0, 1)
+                    apply.assert_called_once_with('eDP-1', 1, True)
+                    if signal is not None:
+                        self.assertEqual(state.read_text(), 'rotated')
 
     @patch.object(rotation, 'hypr', return_value='[{"name":"HDMI-A-1","transform":0},'
                                                    '{"name":"eDP-1","dpmsStatus":false}]')

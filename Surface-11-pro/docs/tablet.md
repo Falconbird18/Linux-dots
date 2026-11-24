@@ -49,7 +49,9 @@ startup. The same one-second hold applies on startup, after a detected suspend,
 and after unlocking.
 
 Only the active internal `eDP-*` panel is rotated. Touchscreen and pen input
-receive the same transform and are bound to that panel. For external
+receive the same transform and are bound to that panel. Quickshell animates a
+temporary frame of the internal display while Hyprland reflows the desktop.
+Rotation still works if the frame or overlay is unavailable. For external
 touchscreens or tablets, use per-device Hyprland rules to set their output and
 transform. The startup hook also resynchronizes rotation after a Hyprland
 configuration reload while the service is running.
