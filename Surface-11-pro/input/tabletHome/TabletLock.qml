@@ -11,6 +11,8 @@ import qs.DCommon.Widgets
 WlSessionLock {
     id: lock
 
+    signal authenticated
+
     property bool showCredentials: false
     property string credential: ""
     property string status: ""
@@ -81,6 +83,7 @@ WlSessionLock {
         credential = "";
         if (success && secure) {
             locked = false;
+            authenticated();
             passwordMode = false;
             shifted = false;
             status = "";

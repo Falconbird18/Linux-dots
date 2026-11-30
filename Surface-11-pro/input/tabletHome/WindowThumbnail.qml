@@ -17,6 +17,7 @@ ClippingRectangle {
     property bool crop: false
     color: Theme.surfaceContainerHigh
     radius: 10
+    antialiasing: true
 
     ScreencopyView {
         id: capture
@@ -26,7 +27,7 @@ ClippingRectangle {
         width: cropScale ? sourceSize.width * cropScale : thumbnail.width
         height: cropScale ? sourceSize.height * cropScale : thumbnail.height
         opacity: thumbnail.showSaved ? 0.001 : 1
-        captureSource: thumbnail.window?.wayland ?? null
+        captureSource: thumbnail.home.canCaptureOverviewWindows ? thumbnail.window?.wayland ?? null : null
         live: !thumbnail.offWorkspace
 
         onHasContentChanged: {

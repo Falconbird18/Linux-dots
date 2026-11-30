@@ -10,8 +10,9 @@ hl.bind("SUPER + comma", hl.dsp.exec_cmd("dms ipc call settings focusOrToggle"))
 hl.bind("SUPER + N", hl.dsp.exec_cmd("dms ipc call notifications toggle"))
 hl.bind("SUPER + SHIFT + N", hl.dsp.exec_cmd("dms ipc call notepad toggle"))
 hl.bind("SUPER + Y", hl.dsp.exec_cmd("dms ipc call dash toggle wallpaper"))
-hl.bind("SUPER + TAB", hl.dsp.exec_cmd("dms ipc call hypr toggleOverview"))
-hl.bind("SUPER + O", hl.dsp.exec_cmd("dms ipc call hypr toggleOverview"))
+local toggleOverview = [[test "$(dms ipc call tablet-home toggleOverview 2>/dev/null)" = ok || dms ipc call hypr toggleOverview]]
+hl.bind("SUPER + TAB", hl.dsp.exec_cmd(toggleOverview))
+hl.bind("SUPER + O", hl.dsp.exec_cmd(toggleOverview))
 hl.bind("SUPER + X", hl.dsp.exec_cmd("dms ipc call powermenu toggle"))
 
 -- === Cheat sheet

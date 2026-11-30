@@ -36,7 +36,7 @@ Item {
     property var chromeSnapshot: null
     property bool chromeReady: false
     readonly property bool hideDesktopChrome: tabletScreen !== null && tabletHomeEnabled
-    readonly property bool hideDesktopBars: tabletScreen !== null && ((tabletHomeEnabled && !useDesktopBar) || panel === "overview")
+    readonly property bool hideDesktopBars: hideDesktopChrome && !useDesktopBar
     onHideDesktopChromeChanged: syncDesktopChrome()
     onHideDesktopBarsChanged: syncDesktopChrome()
     property int selected: -1
@@ -59,6 +59,9 @@ Item {
     property rect restoreIcon
     property rect restoreEnd
     property var overviewWindow: null
+    readonly property real homeEntranceScale: 1.06
+    property real unlockHomeScale: homeEntranceScale
+    property bool usingDuxLockFallback: false
 
     readonly property int pageSize: 12
     readonly property int dockLimit: 6
@@ -71,8 +74,39 @@ Item {
         if (!tabletHomeEnabled && (editing || dragSource !== ""))
             finishEditing();
     }
-    readonly property bool available: tabletScreen !== null && !IdleService.isShellLocked
-                                      && !SessionService.locked && !SessionService.lockedHint && !tabletLock.locked
+    readonly property bool sessionLocked: IdleService.isShellLocked || SessionService.locked
+                                          || SessionService.lockedHint || tabletLock.locked
+    readonly property bool available: tabletScreen !== null && !sessionLocked
+    onSessionLockedChanged: {
+        if (sessionLocked) {
+            unlockHomeMotion.stop();
+            unlockHomeScale = homeEntranceScale;
+        }
+    }
+
+    Timer {
+        // Give the home surface a frame at its initial scale and let the wallpaper load.
+        interval: homeEntranceWallpaper.status === Image.Loading ? 850 : 32
+        running: root.available && root.tabletHomeEnabled
+            && root.unlockHomeScale === root.homeEntranceScale && !unlockHomeMotion.running
+        onTriggered: unlockHomeMotion.settle(root.homeEntranceScale, 1)
+    }
+
+    TabletMotion {
+        id: unlockHomeMotion
+        target: root
+        property: "unlockHomeScale"
+    }
+
+    Binding {
+        // Dux uses this hook for its shortcut, idle timer, and logind lock requests.
+        target: SettingsData
+        property: "customPowerActionLock"
+        when: (root.tabletMode && root.tabletScreen !== null) || root.usingDuxLockFallback
+        value: root.usingDuxLockFallback ? "" :
+            'case "$(dms ipc call tablet-home lockTablet)" in pending|locked) ;; *) '
+            + 'dms ipc call settings set customPowerActionLock "" && dms ipc call lock lock ;; esac'
+    }
     readonly property var monitor: tabletScreen ? Hyprland.monitorFor(tabletScreen) : null
     readonly property var windows: Hyprland.toplevels.values
     readonly property int windowRadius: 12
@@ -206,9 +240,13 @@ Item {
     }
 
     property var windowPreviewCache: ({})
+    // Exposé requests its own captures while the Dux dock and overview can
+    // keep their Hyprland preview workaround enabled.
+    readonly property bool canCaptureOverviewWindows: WindowCaptureService.available
+        || (typeof Screencopy !== "undefined" && Screencopy.canCaptureToplevels)
     readonly property var pendingWindowPreviews: new Map()
     property int previewCacheEpoch: 0
-    readonly property var previewSourceWindow: available && !panel ? surfaceWindow() : null
+    readonly property var previewSourceWindow: WindowCaptureService.available && available && !panel ? surfaceWindow() : null
 
     onWindowsChanged: {
         const open = new Set(windows.map(window => window.address));
@@ -838,6 +876,17 @@ Item {
         function gesture(action: string): void {
             root.handleGesture(action);
         }
+        function toggleOverview(): string {
+            if (!root.available)
+                return "unavailable";
+            if (root.panel === "overview") {
+                if (!tabletPanel.closing)
+                    tabletPanel.dismissAnimated();
+            } else {
+                root.openOverview();
+            }
+            return "ok";
+        }
         function applyPreset(): string {
             return root.applyPreset();
         }
@@ -845,11 +894,7 @@ Item {
             return root.togglePowerMenu();
         }
         function lockTablet(): string {
-            if (root.available) {
-                tabletPower.open = false;
-                tabletLock.locked = true;
-            }
-            return root.tabletLockStatus();
+            return root.requestTabletLock();
         }
         function lockStatus(): string {
             return root.tabletLockStatus();
@@ -866,17 +911,68 @@ Item {
     function tabletLockStatus() {
         if (tabletLock.secure)
             return "locked";
-        return tabletLock.locked ? "pending" : "unlocked";
+        return tabletLock.locked || tabletLockDeadline.running ? "pending" : "unlocked";
     }
 
-    TabletLock { id: tabletLock }
+    function requestTabletLock() {
+        if (tabletLock.locked || tabletLockDeadline.running)
+            return tabletLockStatus();
+        if (!tabletMode || !tabletScreen || IdleService.isShellLocked)
+            return "unavailable";
+        tabletPower.open = false;
+        tabletLockDeadline.restart();
+        tabletLock.locked = true;
+        return tabletLockStatus();
+    }
+
+    Timer {
+        id: tabletLockDeadline
+        interval: 500
+        onTriggered: {
+            if (tabletLock.secure || IdleService.isShellLocked)
+                return;
+            tabletLock.locked = false;
+            root.usingDuxLockFallback = true;
+            IdleService.lockComponent?.lock();
+            root.usingDuxLockFallback = false;
+        }
+    }
+
+    TabletLock {
+        id: tabletLock
+        onSecureChanged: {
+            if (secure) {
+                tabletLockDeadline.stop();
+                IdleService.isSessionLockSecure = true;
+                if (SettingsData.loginctlLockIntegration && DMSService.isConnected) {
+                    DMSService.setLockedHint(true, () => {});
+                    if (!SessionService.locked)
+                        DMSService.lockSession(() => {});
+                }
+                SessionService.onSessionLockSecured();
+            } else if (!IdleService.isShellLocked) {
+                IdleService.isSessionLockSecure = false;
+            }
+        }
+        onAuthenticated: {
+            if (SessionService.locked || SessionService.lockedHint) {
+                DMSService.setLockedHint(false, () => {});
+                DMSService.unlockSession(() => {});
+            }
+        }
+    }
 
     TabletPowerMenu {
         id: tabletPower
         screen: root.tabletScreen
         wallpaper: root.wallpaper
         outputTransform: root.monitor?.lastIpcObject?.transform ?? 0
-        onLockRequested: tabletLock.locked = true
+        onLockRequested: {
+            if (root.tabletMode)
+                root.requestTabletLock();
+            else
+                IdleService.lockRequested();
+        }
     }
 
     function saveSlots(next) {
@@ -1080,6 +1176,17 @@ Item {
             Region { item: pages.visible && root.gridVisible ? pages : null }
         }
 
+        Image {
+            id: homeEntranceWallpaper
+            anchors.fill: parent
+            source: root.wallpaper ? Paths.toFileUrl(root.wallpaper) : ""
+            asynchronous: true
+            fillMode: Image.PreserveAspectCrop
+            scale: root.unlockHomeScale
+            visible: root.tabletHomeEnabled && status === Image.Ready && scale > 1
+            opacity: Math.min(1, (scale - 1) * 120)
+        }
+
         Repeater {
             model: root.windows
 
@@ -1116,6 +1223,7 @@ Item {
         ColumnLayout {
             id: layout
             visible: root.tabletHomeEnabled
+            scale: root.unlockHomeScale
 
             readonly property bool portrait: desktop.height > desktop.width
             width: root.homeWidth(parent.width, parent.height)
@@ -1130,13 +1238,14 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
-
-                visible: root.editing
+                // Keep the home page below the edit toolbar in both modes.
+                opacity: root.editing ? 1 : 0
+                enabled: root.editing
 
                 Item { Layout.fillWidth: true }
 
                 HomeButton {
-                    visible: root.editing && !root.library
+                    visible: !root.library
                     text: qsTr("App library")
                     onClicked: {
                         root.selected = -1;
@@ -1153,7 +1262,7 @@ Item {
                 }
 
                 HomeButton {
-                    visible: root.editing && !root.library
+                    visible: !root.library
                     text: qsTr("Done")
                     emphasized: true
                     onClicked: root.finishEditing()
@@ -1491,7 +1600,9 @@ Item {
 
             RowLayout {
                 Layout.alignment: Qt.AlignHCenter
-                visible: root.editing && !root.library
+                visible: !root.library
+                opacity: root.editing ? 1 : 0
+                enabled: root.editing
                 spacing: 6
 
                 HomeButton {
@@ -1577,7 +1688,7 @@ Item {
     PanelWindow {
         id: tabletStatus
         screen: root.tabletScreen
-        visible: root.available && root.tabletHomeEnabled && !root.useDesktopBar && !root.hasForegroundApp && root.panel !== "overview"
+        visible: root.available && root.tabletHomeEnabled && !root.useDesktopBar && !root.hasForegroundApp
         anchors { left: true; right: true; top: true }
         implicitHeight: 42
         exclusiveZone: 40
@@ -1590,6 +1701,7 @@ Item {
 
         Rectangle {
             anchors { verticalCenter: parent.verticalCenter; left: parent.left; leftMargin: 16 }
+            scale: root.unlockHomeScale
             width: statusTime.implicitWidth + 22
             height: 28
             radius: 14
@@ -1608,6 +1720,7 @@ Item {
         Button {
             id: settingsButton
             anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 16 }
+            scale: root.unlockHomeScale
             width: statusIcons.implicitWidth + 22
             height: 40
             padding: 0
@@ -1714,7 +1827,7 @@ Item {
             width: Math.max(1, Math.min(512, root.minimizeStart.width))
             height: width * root.minimizeStart.height / Math.max(1, root.minimizeStart.width)
             opacity: 0.001
-            captureSource: root.minimizeAnimating ? null : root.minimizingWindow?.wayland ?? null
+            captureSource: !WindowCaptureService.available || root.minimizeAnimating ? null : root.minimizingWindow?.wayland ?? null
             onHasContentChanged: {
                 if (!hasContent || !root.minimizingWindow || root.minimizeAnimating)
                     return;
