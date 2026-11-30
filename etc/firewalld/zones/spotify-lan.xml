@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<zone>
+  <short>Spotify LAN</short>
+  <description>Public zone defaults with multicast DNS for speaker discovery on a home network.</description>
+  <service name="ssh"/>
+  <service name="dhcpv6-client"/>
+  <service name="mdns"/>
+  <forward/>
+</zone>

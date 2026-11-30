@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Cast Screen (Miracast)
+Comment=Mirror your desktop to a Roku or Miracast display
+Exec=fluxcast --protocol wfd --wfd-no-firewall
+TryExec=fluxcast
+Icon=fluxcast
+Terminal=true
+Categories=AudioVideo;Video;

@@ -64,10 +64,12 @@ configure_setup() {
         INSTALL_KEYD=false
         INSTALL_MUSESCORE_REVERB=false
         INSTALL_DESKTOP=false
+        INSTALL_SCREEN_SHARING=false
         APP_GROUPS=()
     elif ! $ACCEPT_DEFAULTS; then
         heading '3 / 4 · Components'
         ask_yes_no INSTALL_DESKTOP 'Install Hyprland, DMS, desktop tools and fonts?'
+        ask_yes_no INSTALL_SCREEN_SHARING 'Install Roku/Miracast casting and WayVNC remote desktop sharing?'
         ask_yes_no INSTALL_KEYD 'Install and enable your keyd keyboard layout?'
         ask_yes_no INSTALL_MUSESCORE 'Install MuseScore, Dragonfly reverbs and Muse Sounds Manager?'
         INSTALL_MUSESCORE_REVERB=$INSTALL_MUSESCORE
@@ -95,6 +97,7 @@ configure_setup() {
     heading '4 / 4 · Review'
     printf '  Device:        %s\n  Display:       %s\n' "$PROFILE" "$DISPLAY_SETTINGS"
     printf '  Configs only:  %s\n  Desktop:       %s\n  Keyboard:      %s\n' "$CONFIGS_ONLY" "$INSTALL_DESKTOP" "$INSTALL_KEYD"
+    printf '  Screen sharing: %s\n' "$INSTALL_SCREEN_SHARING"
     printf '  MuseScore FX:  %s\n  Wallpapers:    %s\n' "$INSTALL_MUSESCORE_REVERB" "$INSTALL_WALLPAPERS"
     printf '  App groups:    %s\n' "${APP_GROUPS[*]:-none}"
     printf '  Preview only:  %s\n' "$DRY_RUN"

@@ -2,6 +2,10 @@
 read_package_group() {
     local group=$1 package
     while read -r package; do
+        # Preserve an installed Dux Shell provider such as dux-shell-git.
+        if [[ $package == dux-shell ]] && pacman -T "$package" >/dev/null 2>&1; then
+            continue
+        fi
         [[ -z $package || $package == \#* ]] || PACKAGES+=("$package")
     done < "$REPO_DIR/packages/$group.repo"
     while read -r package; do
@@ -10,17 +14,29 @@ read_package_group() {
 }
 install_packages() {
     local pkg helper= group
-    local -a missing=() PACKAGES=(git base-devel python curl desktop-file-utils) AUR_PACKAGES=()
-    if $INSTALL_DESKTOP; then read_package_group desktop; fi
+    local -a missing=() PACKAGES=() AUR_PACKAGES=()
+    if [[ $SETUP == guided ]]; then PACKAGES+=(git base-devel python curl desktop-file-utils); fi
+    if $INSTALL_DESKTOP; then
+        PACKAGES+=(desktop-file-utils)
+        read_package_group desktop
+    fi
+    if $INSTALL_SCREEN_SHARING; then
+        PACKAGES+=(wayvnc openssh desktop-file-utils)
+        AUR_PACKAGES+=(fluxcast)
+    fi
     if $INSTALL_DESKTOP || $INSTALL_MUSESCORE; then
         PACKAGES+=(pipewire pipewire-alsa pipewire-pulse wireplumber alsa-plugins)
     fi
     if $INSTALL_MUSESCORE; then
-        PACKAGES+=(dragonfly-reverb-vst3 qt6-wayland xorg-xwayland)
+        PACKAGES+=(python desktop-file-utils dragonfly-reverb-vst3 qt6-wayland xorg-xwayland)
         AUR_PACKAGES+=(musescore-bin muse-sounds-manager-bin)
     fi
     if $INSTALL_KEYD; then PACKAGES+=(keyd); fi
     for group in "${APP_GROUPS[@]}"; do read_package_group "$group"; done
+    if ((${#AUR_PACKAGES[@]})); then
+        PACKAGES+=(git base-devel)
+    fi
+    if ((${#PACKAGES[@]} == 0)); then return; fi
     heading 'Installing selected packages'
     if $DRY_RUN; then
         printf 'Would install Arch packages: %s\n' "${PACKAGES[*]}"

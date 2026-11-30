@@ -1,4 +1,6 @@
 # Desktop applications; one Arch package per line.
+hyprland
+dux-shell
 kitty
 fish
 starship

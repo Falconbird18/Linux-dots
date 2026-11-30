@@ -16,21 +16,22 @@ This is the state as of December 9th, 2024
   
 ## Installation and keeping laptops in sync
 
-On a fully updated Arch installation, run as your normal user:
+On a fully updated Arch installation, run the commands you need as your normal user.
 
-```bash
-./install.sh
-```
+| Task | Command |
+| --- | --- |
+| Install Hyprland, Dux Shell, shared settings and wallpapers | `./install.sh desktop` |
+| Sync dotfiles and wallpapers on an existing desktop | `./install.sh sync` |
+| Install selected app groups | `./install.sh apps everyday productivity` |
+| Set up Miracast and WayVNC | `./install.sh sharing` |
+| Install and enable the keyd layout | `./install.sh keyboard` |
+| Install MuseScore, its audio settings and Dragonfly reverbs | `./install.sh musescore` |
+| Copy only the wallpapers | `./install.sh wallpapers` |
+| Choose components and review them interactively | `./install.sh` |
 
-The guide walks through four steps, with Enter accepting the suggested choice:
-
-1. **Device and installation:** Surface Pro 11, HP Pavilion 15, or Other;
-   full setup or configuration-only sync.
-2. **Display:** keep the current layout, apply the saved device profile, or use
-   automatic modes and scaling.
-3. **Components and apps:** yes/no choices for desktop packages, keyd, MuseScore
-   and Dragonfly, app groups, and wallpapers.
-4. **Review:** see the complete selection and confirm before anything changes.
+The desktop and sync commands detect the hardware and keep any existing
+display layout. Use the interactive guide to pick another profile or select
+automatic display settings.
 
 The saved **HP Pavilion 15-eh3xxx** profile captures the active internal display:
 1920×1080 at 60.164 Hz, 100% scaling, position 0×0, no rotation, SDR/sRGB,
@@ -42,8 +43,7 @@ selected device defaults if no installed display configuration exists.
 
 Shared setup never builds a kernel. Run
 `Surface-11-pro/install-surface11.sh` separately **only on the supported Intel
-Surface Pro 11 for Business** for its kernel and cameras. Follow its reboot
-instructions and rerun it to complete camera setup.
+Surface Pro 11 for Business** for tablet features, cameras, or the Intel NPU. Follow the Surface guide when installing the camera kernel.
 See [the Surface camera setup notes](Surface-11-pro/README.md) for prerequisites,
 reproducibility, checks, and calibration limitations.
 
@@ -72,27 +72,63 @@ their clients does not grant privileged group membership. Rustup and Android
 Studio may need first-launch SDK/toolchain setup. Spicetify is installed but the
 script does not run its theme modification commands. Sonora remains separate.
 
-The only flags are:
-
-```bash
-./install.sh --dry-run        # walk through the guide and preview changes
-./install.sh --yes            # detect device and accept all suggested defaults
-./install.sh --yes --dry-run  # preview defaults without questions
-./install.sh --help
-```
-
-Old component/profile flags have been removed in favor of the guide. Without
-`--yes`, reaching the end of input cancels before installation. Colors are used
-only in capable terminals; `NO_COLOR=1` disables them.
+Append `--dry-run` to preview a command, for example
+`./install.sh desktop --dry-run`. Use `./install.sh --yes` to run the guided
+setup with its full set of suggested defaults, or `./install.sh --help` to see
+all commands. If input ends during guided setup, it cancels before making changes.
 
 Missing AUR packages are built with paru or yay; if neither exists, the script
-builds paru first as the normal user. The desktop uses `hyprland-git` for the
-bundled Lua configuration and `dms-shell-git` for Dux Shell. Initial setup needs
+builds paru first as the normal user. The desktop uses Arch's `hyprland` package
+and its repository dependencies, including `dux-shell` from Arch Extra. An installed
+provider such as `dux-shell-git` satisfies that dependency. Initial setup needs
 internet and can take time to compile/download, especially creative/development
 apps. Sudo authentication is still required for system changes. Conflicting or
 architecture-incompatible packages may need manual resolution. Run
 `sudo pacman -Syu` before initial setup; the installer does not refresh databases
 partially or replace your login manager, bootloader, or login shell.
+
+### Screen sharing
+
+The installer’s screen sharing option installs FluxCast for Roku and other
+Miracast displays, plus WayVNC and OpenSSH for remote access to Hyprland.
+
+On the Roku, set **Settings → System → Screen mirroring → Screen mirroring mode**
+to **Prompt**. Launch **Cast Screen (Miracast)** from the app menu, choose the
+Roku in the terminal, and accept the request on the TV. When firewalld is
+active during installation, the installer allows TCP 7236 in NetworkManager’s
+`nm-shared` zone at runtime and across reboots. The launcher skips FluxCast’s
+firewall probe so its short password prompt cannot interrupt startup.
+
+For remote desktop sharing, run `wayvnc 127.0.0.1 5900` from a terminal in the
+Hyprland session. On the client, run
+`ssh -N -L 5900:127.0.0.1:5900 USER@HOST` and connect your VNC viewer to local
+port 5900. This requires a working SSH login to the Hyprland host. On a host
+where you want to accept SSH connections, start it with
+`sudo systemctl enable --now sshd`. Stop sharing by closing WayVNC.
+
+### Spotify Connect on home Wi-Fi
+
+On the EndeavourOS setup with NetworkManager, firewalld, and Avahi, assign
+the included firewall zone to the home Wi-Fi profile. It adds multicast DNS
+to the stock public-zone services so Spotify can discover speakers on the
+same network. The setting follows the saved Wi-Fi profile.
+
+From the dotfiles directory, replace `HOME_WIFI_PROFILE` with the connection
+name shown by `nmcli -f NAME,TYPE connection show --active`:
+
+```bash
+sudo systemctl enable --now avahi-daemon.service
+sudo firewall-cmd --permanent --new-zone-from-file="$PWD/etc/firewalld/zones/spotify-lan.xml"
+sudo firewall-cmd --reload
+sudo nmcli connection modify id "HOME_WIFI_PROFILE" connection.zone spotify-lan
+```
+
+Import the zone once per machine. Check the active zone with
+`firewall-cmd --get-active-zones` and reconnect to the home Wi-Fi if the
+profile is still shown under its old zone. Run
+`avahi-browse -rt _spotify-connect._tcp` to check speaker discovery, then
+open the device picker in Spotify. To restore the default zone for the
+profile, set `connection.zone` to an empty string.
 
 ### Terminal appearance
 
@@ -114,12 +150,12 @@ Commit and push intended shared edits from one laptop, then on the other:
 
 ```bash
 git pull --ff-only
-./install.sh
+./install.sh sync
 ```
 
-Choose **Sync configuration only** and **Keep this computer’s layout**. Package
-installation, services, keyd and plugin scanning are skipped. Select the saved
-device profile in the Display step whenever you want to restore those settings.
+Sync preserves the current display layout and skips package installation,
+services, keyd and plugin scanning. Use the guided setup’s Display step to
+restore a saved profile.
 
 The installer links `~/.config/hypr/dms` to `.config/hypr/dms` in the checkout.
 When DMS saves a Hyprland setting, its Lua file is updated directly in the

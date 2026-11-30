@@ -4,8 +4,11 @@ shopt -s dotglob nullglob
 REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 DRY_RUN=false
 ACCEPT_DEFAULTS=false
+SETUP=guided
+INSTALL_CONFIGS=true
 CONFIGS_ONLY=false
 INSTALL_DESKTOP=true
+INSTALL_SCREEN_SHARING=true
 INSTALL_KEYD=true
 INSTALL_MUSESCORE=true
 INSTALL_MUSESCORE_REVERB=true
@@ -13,22 +16,53 @@ INSTALL_WALLPAPERS=true
 APP_GROUPS=(everyday productivity creative development)
 usage() {
     cat <<'HELP'
-Usage: ./install.sh [--dry-run] [--yes]
-An interactive guide to device profiles, display settings, apps and config sync.
-  --dry-run   Preview your menu choices without changing anything
-  --yes       Use detected hardware and suggested defaults without questions
+Usage: ./install.sh [setup|desktop|sync|apps GROUP...|sharing|keyboard|musescore|wallpapers] [--dry-run] [--yes]
+  setup       Guided setup (default); choose components and review
+  desktop     Install the desktop, sync shared settings, and copy wallpapers
+  sync        Sync shared settings and wallpapers, including MuseScore settings
+  apps        Install groups: everyday productivity creative development gaming
+  sharing     Install Miracast and WayVNC and configure the Miracast firewall
+  keyboard    Install and enable the keyd layout
+  musescore   Install MuseScore, audio settings, and Dragonfly reverbs
+  wallpapers  Copy the bundled wallpapers
+  --dry-run   Preview changes
+  --yes       Accept detected settings and suggested defaults in guided setup
   --help      Show help
-Surface kernel/camera setup is separate: Surface-11-pro/install-surface11.sh
+
+Surface hardware setup: bash Surface-11-pro/install-surface11.sh --help
 HELP
 }
+args=()
 for arg in "$@"; do
     case "$arg" in
         --dry-run) DRY_RUN=true ;;
         --yes) ACCEPT_DEFAULTS=true ;;
         --help|-h) usage; exit 0 ;;
-        *) printf 'Unknown option: %s\n' "$arg" >&2; usage >&2; exit 2 ;;
+        -*) printf 'Unknown option: %s\n' "$arg" >&2; usage >&2; exit 2 ;;
+        *) args+=("$arg") ;;
     esac
 done
+if ((${#args[@]})); then
+    SETUP=${args[0]}
+    args=("${args[@]:1}")
+fi
+case "$SETUP" in
+    setup) SETUP=guided ;;
+    guided|desktop|sync|apps|sharing|keyboard|musescore|wallpapers) ;;
+    *) usage >&2; exit 2 ;;
+esac
+if [[ $SETUP == apps ]]; then
+    ((${#args[@]})) || { echo 'Select at least one app group.' >&2; exit 2; }
+    for group in "${args[@]}"; do
+        case "$group" in
+            everyday|productivity|creative|development|gaming) ;;
+            *) printf 'Unknown app group: %s\n' "$group" >&2; exit 2 ;;
+        esac
+    done
+elif ((${#args[@]})); then
+    usage >&2
+    exit 2
+fi
 if [[ $EUID == 0 && $DRY_RUN == false ]]; then
     echo 'Run as your normal user; sudo is requested only for system changes.' >&2
     exit 1
@@ -47,7 +81,25 @@ case "$model" in
     *) PROFILE=other ;;
 esac
 source "$REPO_DIR/scripts/setup-menu.sh"
-configure_setup
+if [[ $SETUP == guided ]]; then
+    configure_setup
+else
+    source "$REPO_DIR/profiles/$PROFILE.sh"
+    DISPLAY_SETTINGS=keep
+    INSTALL_DESKTOP=false INSTALL_CONFIGS=false INSTALL_SCREEN_SHARING=false
+    INSTALL_KEYD=false INSTALL_MUSESCORE=false INSTALL_MUSESCORE_REVERB=false
+    INSTALL_WALLPAPERS=false
+    APP_GROUPS=()
+    case "$SETUP" in
+        desktop) INSTALL_DESKTOP=true INSTALL_CONFIGS=true INSTALL_WALLPAPERS=true ;;
+        sync) CONFIGS_ONLY=true INSTALL_CONFIGS=true INSTALL_MUSESCORE=true INSTALL_WALLPAPERS=true ;;
+        apps) APP_GROUPS=("${args[@]}") ;;
+        sharing) INSTALL_SCREEN_SHARING=true ;;
+        keyboard) INSTALL_KEYD=true ;;
+        musescore) INSTALL_MUSESCORE=true INSTALL_MUSESCORE_REVERB=true ;;
+        wallpapers) CONFIGS_ONLY=true INSTALL_WALLPAPERS=true ;;
+    esac
+fi
 BACKUP_DIR=
 ACTION=Installing
 if $DRY_RUN; then ACTION='Would install'; fi
@@ -146,6 +198,11 @@ install_linked_config_dir() {
 }
 install_entry() {
     local src=$1 dest=$2 relative=$3 child outputs
+    if ! $INSTALL_SCREEN_SHARING; then
+        case "$relative" in
+            local/share/applications/fluxcast-miracast.desktop) return ;;
+        esac
+    fi
     if ! $INSTALL_MUSESCORE; then
         case "$relative" in
             config/MuseScore|local/bin/mscore|local/share/applications/org.musescore.MuseScore.desktop) return ;;
@@ -206,23 +263,45 @@ if ! $CONFIGS_ONLY; then
     source "$REPO_DIR/scripts/packages.sh"
     install_packages
 fi
+if $INSTALL_SCREEN_SHARING; then
+    heading 'Setting up Miracast'
+    if $DRY_RUN; then
+        echo 'Would allow 7236/tcp in the nm-shared zone if firewalld is active.'
+    elif systemctl is-active --quiet firewalld; then
+        sudo firewall-cmd --permanent --zone=nm-shared --add-port=7236/tcp
+        sudo firewall-cmd --zone=nm-shared --add-port=7236/tcp
+    fi
+fi
 if [[ $DISPLAY_SETTINGS == keep && ! -f $CONFIG_HOME/hypr/dms/outputs.lua ]]; then
     DISPLAY_SETTINGS=$PROFILE_DISPLAY
 fi
-heading 'Installing configuration'
-install_entry "$REPO_DIR/.config" "$CONFIG_HOME" config
-# Only supporting scripts and desktop entries belong in the user data install.
-# Do not traverse .local/share wholesale (fonts/icons can contain many files).
-for relative in .local/bin .local/share/applications; do
-    src="$REPO_DIR/$relative"
-    [[ -d $src ]] || continue
-    case "$relative" in
-        .local/bin) dest=$HOME/.local/bin ;;
-        .local/share/applications) dest=$DATA_HOME/applications ;;
-    esac
+install_user_files() {
+    local relative=$1 dest=$2
     if ! $DRY_RUN; then mkdir -p -- "$(dirname -- "$dest")"; fi
-    install_entry "$src" "$dest" "${relative#.}"
-done
+    install_entry "$REPO_DIR/$relative" "$dest" "${relative#.}"
+}
+if $INSTALL_CONFIGS; then
+    heading 'Installing configuration'
+    install_user_files .config "$CONFIG_HOME"
+    for src in "$REPO_DIR"/.local/bin "$REPO_DIR"/.local/share/applications; do
+        [[ -d $src ]] || continue
+        case "${src##*/}" in
+            bin) install_user_files .local/bin "$HOME/.local/bin" ;;
+            applications) install_user_files .local/share/applications "$DATA_HOME/applications" ;;
+        esac
+    done
+else
+    if $INSTALL_MUSESCORE; then
+        install_user_files .config/MuseScore "$CONFIG_HOME/MuseScore"
+        install_user_files .local/bin/mscore "$HOME/.local/bin/mscore"
+        install_user_files .local/share/applications/org.musescore.MuseScore.desktop \
+            "$DATA_HOME/applications/org.musescore.MuseScore.desktop"
+    fi
+    if $INSTALL_SCREEN_SHARING; then
+        install_user_files .local/share/applications/fluxcast-miracast.desktop \
+            "$DATA_HOME/applications/fluxcast-miracast.desktop"
+    fi
+fi
 if $INSTALL_WALLPAPERS && [[ -d $REPO_DIR/wallpapers ]]; then
     install_entry "$REPO_DIR/wallpapers" "$DATA_HOME/backgrounds/Tempora" backgrounds/Tempora
 fi
@@ -243,7 +322,8 @@ if $INSTALL_KEYD; then
         echo 'Log out and back in to apply keyd group membership.'
     fi
 fi
-if ! $DRY_RUN && command -v update-desktop-database >/dev/null && [[ -d $DATA_HOME/applications ]]; then
+if ! $DRY_RUN && { $INSTALL_CONFIGS || $INSTALL_MUSESCORE || $INSTALL_SCREEN_SHARING; } &&
+    command -v update-desktop-database >/dev/null && [[ -d $DATA_HOME/applications ]]; then
     echo 'Updating desktop entry database (10 second limit)...'
     if ! timeout 10s update-desktop-database "$DATA_HOME/applications"; then
         echo 'Desktop database update failed or timed out; configs are installed.' >&2
@@ -257,5 +337,7 @@ if $INSTALL_MUSESCORE_REVERB; then
     echo 'For shared reverb, use an Aux channel and adjust instrument sends; save the score to retain the effect.'
 fi
 heading 'Setup complete'
-echo 'Restart affected apps; run hyprctl reload when ready to apply Hyprland changes.'
-echo 'Log in again to pick up session environment changes.'
+if $INSTALL_CONFIGS && ! $DRY_RUN; then
+    echo 'Restart affected apps or run hyprctl reload to apply Hyprland changes.'
+    echo 'Log in again to pick up session environment changes.'
+fi
