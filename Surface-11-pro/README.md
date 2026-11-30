@@ -127,6 +127,28 @@ small color details by skipping the extra chroma median filter. `balanced` is
 the original processing; `detail` disables median filtering entirely and may
 show more noise. These are processing choices, not sensor calibration.
 
+## Intel NPU
+
+From this directory, on a fully updated Arch system:
+
+```bash
+bash install-surface11.sh npu
+bash install-surface11.sh npu-check
+```
+
+The installer uses Arch’s Intel firmware, Level Zero userspace driver and NPU
+compiler. The kernel driver is `intel_vpu`, which the Surface kernel config
+enables for future builds. If the driver is already bound, you can install the
+userspace packages without rebuilding the kernel.
+[Arch package contents](https://archlinux.org/packages/extra/x86_64/intel-npu-driver/files/)
+
+The check requires an accessible `/dev/accel/accel*` device and a passing Intel
+Level Zero command submission test. Run it as your normal user in the host
+desktop session. If it reports a permission error and the device belongs to the
+`render` group, add your account with `sudo usermod -aG render "$(id -un)"`,
+then log out and back in. If updated firmware requires a reboot, rerun
+`npu-check` after rebooting.
+
 ## First installation
 
 Copy this entire folder, including its subfolders, to a matching device:
@@ -136,7 +158,7 @@ bash install-surface11.sh install
 ```
 
 This installs Bluetooth/tablet support and builds the pinned custom kernel if
-needed. Reboot into **Linux Surface11 Cameras**, then run the same command again
+needed. Reboot into the default **Surface Pro 11** entry, then run the same command again
 for camera installation. It never reboots automatically or changes the boot default.
 Use a fully upgraded Arch system with working sudo, build tools and disk space.
 Secure Boot signing must already be handled if enabled.

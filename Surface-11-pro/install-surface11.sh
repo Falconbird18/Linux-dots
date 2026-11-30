@@ -6,12 +6,14 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 fail() { echo "ERROR: $*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-Usage: bash install-surface11.sh [install|status|cameras|camera-policy|quality|camera-quality|bluetooth|kernel|kernel-build|verify-boot|rotation|touch|power-button|howdy|undo-cameras]
+Usage: bash install-surface11.sh [install|status|cameras|camera-policy|quality|camera-quality|bluetooth|npu|npu-check|kernel|kernel-build|kernel-cleanup|verify-boot|rotation|touch|power-button|howdy|undo-cameras]
   install       Default: repair Bluetooth/tablet setup; build kernel or cameras.
   status        Show hardware, kernel, Bluetooth, camera and tablet services.
   cameras       Install/repair standard webcams on the patched custom kernel.
   camera-policy Repair duplicate IPU7 camera listings without rebuilding.
   bluetooth     Install/repair Intel PCIe Bluetooth and enable BlueZ at boot.
+  npu           Install Intel NPU firmware, userspace driver and compiler, then check.
+  npu-check     Verify NPU access and submit a Level Zero test command.
   rotation      Install/repair smooth Hyprland auto-rotation independently.
   touch         Install/repair tablet keyboard, touchscreen navigation and Dux Tablet Home.
   power-button  Tap to toggle the built-in display, hold to open the power menu.
@@ -21,19 +23,20 @@ Usage: bash install-surface11.sh [install|status|cameras|camera-policy|quality|c
   quality       Measure exposure stability/clipping on both shared app routes.
   kernel        Build/install the patched kernel while booted into another kernel.
   kernel-build  Build only, using existing dependencies; no privileged changes.
+  kernel-cleanup Set the custom boot default and remove obsolete Surface kernels.
   verify-boot   Read-only checks of installed boot files; requires sudo.
   undo-cameras  Remove the webcam bridge, keeping kernel drivers and packages.
 
 Supports only Intel Surface Pro 11 for Business SKU 2103 on Arch-based Linux.
 Keep the entire Surface-11-pro folder, including patches/ and helper scripts.
-A kernel change requires a reboot: select the custom kernel, then run this same
-command again. It will continue with the camera setup. Never automatically reboots.
+After a kernel change, reboot into the default Surface Pro 11 entry and run
+this same command again. It will continue with the camera setup. Never automatically reboots.
 HELP
 }
 mode=${1:-install}
 case "$mode" in -h|--help|help) usage; exit 0;; esac
 [[ $# -le 1 || ( $mode == camera-quality && $# == 2 ) ]] || fail 'See --help for command arguments.'
-case "$mode" in install|status|cameras|camera-policy|quality|camera-quality|bluetooth|kernel|kernel-build|verify-boot|rotation|touch|power-button|howdy|undo-cameras) ;; *) usage >&2; exit 2;; esac
+case "$mode" in install|status|cameras|camera-policy|quality|camera-quality|bluetooth|npu|npu-check|kernel|kernel-build|kernel-cleanup|verify-boot|rotation|touch|power-button|howdy|undo-cameras) ;; *) usage >&2; exit 2;; esac
 [[ $EUID -ne 0 ]] || fail 'Run as your desktop user, not with sudo before the whole command.'
 [[ $(uname -m) == x86_64 ]] || fail 'This is the Intel installer; Snapdragon/ARM models are unsupported.'
 vendor=$(cat /sys/class/dmi/id/sys_vendor)
@@ -41,11 +44,15 @@ sku=$(cat /sys/class/dmi/id/product_sku)
 [[ $vendor == 'Microsoft Corporation' && $sku == Surface_Pro_11th_Edition_With_Intel_For_Business_2103 ]] ||
   fail "Unsupported hardware: $vendor / $sku. Model-specific patches will not be applied."
 command -v pacman >/dev/null || fail 'This installer currently supports Arch-based distributions only.'
+case "$mode" in
+  npu|npu-check) exec bash "$SCRIPT_DIR/npu/setup-npu.sh" "$mode" ;;
+esac
 command -v systemctl >/dev/null || fail 'systemd is required.'
 for helper in \
   camera/set-camera-quality.sh \
   kernel/surface11.config \
   kernel/version.env \
+  kernel/maintain-boot.sh \
   kernel/verify-boot.sh \
   bluetooth/setup-bluetooth.sh \
   input/build-touch-observer.sh \
@@ -118,6 +125,7 @@ case "$mode" in
     echo "Installed target build tree: $(readlink -f "/usr/lib/modules/$target/build" 2>/dev/null || true)"
     echo 'Keep that directory: DKMS uses it for the camera module.'
     bash "$SCRIPT_DIR/bluetooth/setup-bluetooth.sh" check || true
+    bash "$SCRIPT_DIR/npu/setup-npu.sh" npu-check || true
     dkms status || true
     for number in 42 43; do
       if [[ -f /sys/class/video4linux/video$number/name ]]; then
@@ -129,6 +137,7 @@ case "$mode" in
   bluetooth) bash "$SCRIPT_DIR/bluetooth/setup-bluetooth.sh" install ;;
   camera-policy) bash "$SCRIPT_DIR/camera/setup-system-cameras.sh" policy ;;
   kernel-build) bash "$SCRIPT_DIR/kernel/build-linux-kernel.sh" build ;;
+  kernel-cleanup) sudo bash "$SCRIPT_DIR/kernel/maintain-boot.sh" ;;
   verify-boot) sudo bash "$SCRIPT_DIR/kernel/verify-boot.sh" ;;
   touch) bash "$SCRIPT_DIR/input/setup-touch.sh" install ;;
   power-button) bash "$SCRIPT_DIR/input/setup-power-button.sh" ;;
@@ -178,12 +187,15 @@ case "$mode" in
       sudo pacman -S --needed linux-firmware sof-firmware alsa-ucm-conf alsa-utils
       bash "$SCRIPT_DIR/kernel/build-linux-kernel.sh"
       echo
-      echo "Kernel installed. Reboot and select Linux Surface11 Cameras ($target)."
+      echo "Kernel installed. Reboot into the default $CUSTOM_BOOT_TITLE entry ($target)."
       printf 'Then run the SAME installer again: bash %q install\n' "$SCRIPT_DIR/install-surface11.sh"
       echo 'Camera compatibility setup is still pending until after that reboot.'
       exit 0
     fi
-    [[ $running == *-surface11-camera1 ]] || fail "Boot a Surface11 camera kernel first, or run install to build $target."
+    if [[ $mode == install ]]; then
+      sudo bash "$SCRIPT_DIR/kernel/maintain-boot.sh"
+    fi
+    [[ $running == *"$CUSTOM_SUFFIX" ]] || fail "Boot a Surface11 camera kernel first, or run install to build $target."
     modinfo imx681 >/dev/null || fail 'The IMX681 sensor module is missing from this custom kernel.'
     echo 'Fully quit camera apps and Discord from its tray menu before continuing.'
     sudo pacman -S --needed linux-firmware sof-firmware alsa-ucm-conf alsa-utils

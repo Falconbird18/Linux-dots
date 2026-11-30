@@ -26,7 +26,7 @@ mode=${1:-install}
 if [[ $mode == install ]]; then
   mountpoint -q "$ESP" && sudo test -d "$ESP/loader" || fail 'Mount the systemd-boot ESP at /efi.'
   command -v dracut >/dev/null || command -v mkinitcpio >/dev/null || fail 'Install dracut or mkinitcpio first.'
-  sudo pacman -S --needed base-devel git bc pahole cpio libelf ncurses curl tar xz zstd python
+  sudo pacman -S --needed linux base-devel git bc pahole cpio libelf ncurses curl tar xz zstd python
 fi
 mkdir -p "$WORK_DIR"
 archive="$WORK_DIR/linux-$KERNEL_VERSION.tar.xz"
@@ -111,8 +111,8 @@ if ! mountpoint -q "$ESP"; then
     exit 1
 fi
 
-# Version each release so the working custom entry remains a bootable fallback.
-# Back up this release only when reinstalling it; leave other kernels alone.
+# Keep release-specific assets so the running kernel can remain available during an upgrade.
+# Back up this release when reinstalling it.
 BACKUP_DIR="$ESP/surface11-backups/$(date +%Y%m%d-%H%M%S)"
 if sudo test -f "$ESP/vmlinuz-$BOOT_STEM"; then
     sudo mkdir -p "$BACKUP_DIR"
@@ -155,11 +155,13 @@ PYOPTS
 ENTRY_FILE="$ESP/loader/entries/$ENTRY_NAME"
 
 sudo tee "$ENTRY_FILE" > /dev/null <<EOF
-title   Linux Surface11 Cameras ($KERNEL_RELEASE)
+title   $CUSTOM_BOOT_TITLE
 linux   /vmlinuz-$BOOT_STEM
 initrd  /initramfs-$BOOT_STEM.img
 options $BOOT_OPTIONS
 EOF
+
+sudo bash "$SCRIPT_DIR/maintain-boot.sh"
 
 echo
 echo "=============================================="
@@ -174,7 +176,7 @@ echo
 echo "Entry contents:"
 sudo cat "$ENTRY_FILE"
 echo
-echo "Reboot into Linux Surface11 Cameras ($KERNEL_RELEASE), then rerun install-surface11.sh."
+echo "Reboot into $CUSTOM_BOOT_TITLE ($KERNEL_RELEASE), then rerun install-surface11.sh."
 echo
 echo "After booting into it, verify with:"
 echo "  aplay -l"

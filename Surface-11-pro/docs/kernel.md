@@ -63,7 +63,22 @@ With build dependencies already installed, `kernel-build` performs the same
 source verification, patching, configuration and full compilation without sudo
 or changing boot files. Use the **same** `SURFACE11_BUILD_DIR` for `kernel-build`
 and `kernel` to reuse the result. A kernel build alone does not install or boot
-it. Reboot into the new entry yourself, then rerun `install` for camera setup.
+it. The installer makes **Surface Pro 11** the systemd-boot default and keeps
+the stock Arch `linux` kernel as a fallback. Reboot, then rerun `install` for
+camera setup and to retire an older custom kernel if it was running during the
+upgrade.
+
+To apply the same boot default and remove obsolete Surface releases without
+rebuilding the installed target:
+
+```sh
+bash install-surface11.sh kernel-cleanup
+```
+
+Cleanup checks both boot entries before removing old Surface kernel files and
+their DKMS registrations. The Surface Pro 11 name appears in the boot menu.
+The release reported by `uname -r` still identifies the existing kernel and
+its matching modules.
 
 Research: [kernel.org releases](https://www.kernel.org/),
 [kernel source checksums](https://cdn.kernel.org/pub/linux/kernel/v7.x/sha256sums.asc),
