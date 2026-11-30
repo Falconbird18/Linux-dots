@@ -7,6 +7,7 @@ mkdir -p "$(dirname -- "$output")"
 temporary=$(mktemp "${output}.XXXXXX")
 trap 'rm -f -- "$temporary"' EXIT
 read -r -a flags <<< "$(pkg-config --cflags hyprland)"
-c++ -std=c++23 -O2 -shared -fPIC "${flags[@]}" "$SCRIPT_DIR/touch-observer.cpp" -o "$temporary"
+# Let Hyprland release the library after an unload or a failed ABI check.
+c++ -std=c++23 -O2 -shared -fPIC -fno-gnu-unique "${flags[@]}" "$SCRIPT_DIR/touch-observer.cpp" -o "$temporary"
 chmod 755 "$temporary"
 mv -f -- "$temporary" "$output"

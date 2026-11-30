@@ -100,3 +100,11 @@ require("dms.binds")
 require("dms.binds-user")
 require("dms.windowrules")
 require("dms.input")
+
+-- Surface setup installs this module outside the shared dotfiles.
+local configHome = os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")
+local surfaceTouch = io.open(configHome .. "/hypr/surface11-touch.lua", "r")
+if surfaceTouch then
+    surfaceTouch:close()
+    require("surface11-touch")
+end

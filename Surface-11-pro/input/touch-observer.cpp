@@ -22,8 +22,11 @@ static void sendEvent(const char* kind, int id, double x = 0, double y = 0) {
 }
 APICALL EXPORT std::string PLUGIN_API_VERSION() { return HYPRLAND_API_VERSION; }
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE) {
-    if (std::strcmp(__hyprland_api_get_hash(), __hyprland_api_get_client_hash()) != 0)
-        throw std::runtime_error("Surface touch observer must be rebuilt for this Hyprland version");
+    const std::string_view serverHash = __hyprland_api_get_hash();
+    const std::string_view clientHash = __hyprland_api_get_client_hash();
+    if (serverHash != clientHash)
+        throw std::runtime_error(std::format("Surface touch observer ABI mismatch (compositor {}, plugin {})",
+                                           serverHash, clientHash));
     const char* runtime = std::getenv("XDG_RUNTIME_DIR");
     if (!runtime) throw std::runtime_error("Missing XDG_RUNTIME_DIR");
     auto path = std::string(runtime) + "/surface11-touch-events.sock";

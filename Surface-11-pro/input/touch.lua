@@ -12,6 +12,8 @@ hl.config({
 hl.unbind("SUPER + CTRL + K")
 -- The screenshot waits for this surface to unmap. Avoid a retained fade-out frame.
 hl.layer_rule({ match = { namespace = "^surface11-tablet-power-menu$" }, no_anim = true })
+-- Tablet Home animates the Exposé overlay and navigation handle itself.
+hl.layer_rule({ match = { namespace = "^surface11-tablet-(panel|navigation)$" }, no_anim = true })
 local observer = os.getenv("HOME") .. "/.local/lib/surface11/touch-observer.so"
 local file = io.open(observer, "r")
 if file then
