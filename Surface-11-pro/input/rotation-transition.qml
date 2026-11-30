@@ -39,8 +39,8 @@ ShellRoot {
 
     Timer {
         id: configureDeadline
-        interval: 110
-        onTriggered: sweep.start()
+        interval: 180
+        onTriggered: Qt.quit()
     }
 
     Timer {
@@ -61,7 +61,7 @@ ShellRoot {
         WlrLayershell.namespace: "surface11-rotation"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         mask: Region {}
-        color: "transparent"
+        color: "black"
 
         property int originalWidth: 0
         property int originalHeight: 0
@@ -77,20 +77,6 @@ ShellRoot {
         Item {
             anchors.fill: parent
             clip: true
-            opacity: 1 - Math.max(0, (overlay.progress - 0.50) / 0.50)
-
-            Rectangle {
-                anchors.fill: parent
-                color: "#151820"
-            }
-
-            Image {
-                anchors.fill: parent
-                source: snapshot.source
-                fillMode: Image.PreserveAspectCrop
-                opacity: 0.23
-                smooth: true
-            }
 
             Image {
                 id: snapshot
@@ -100,7 +86,8 @@ ShellRoot {
                 source: "file://" + scene.folder + "/screen.png"
                 fillMode: Image.Stretch
                 smooth: true
-                rotation: (overlay.axisChanged || scene.committed ? scene.angle : 0) * (1 - overlay.progress)
+                readonly property bool rotated: scene.quarterTurn ? overlay.axisChanged : scene.committed
+                rotation: rotated ? scene.angle * (1 - overlay.progress) : 0
             }
         }
 

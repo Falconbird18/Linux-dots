@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Debounce Surface orientation from SensorProxy and apply it to Hyprland."""
 import fcntl
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -104,7 +104,7 @@ def rotation_overlay(panel, previous, target):
         overlay = None
         try:
             signal.write_text('waiting')
-            subprocess.run(['grim', '-o', panel, '-s', '1', str(snapshot)],
+            subprocess.run(['grim', '-o', panel, '-l', '0', str(snapshot)],
                            check=True, capture_output=True, timeout=0.7)
             overlay = subprocess.Popen(['qs', '-p', str(scene)], env={
                 **os.environ,
@@ -132,6 +132,24 @@ def rotation_overlay(panel, previous, target):
                     overlay.wait()
 
 
+def set_compositor_animations(enabled):
+    value = 'true' if enabled else 'false'
+    reply = hypr('eval', f'hl.config({{animations={{enabled={value}}}}})')
+    if reply.strip() != 'ok':
+        raise RuntimeError(f'Hyprland rejected the animation setting: {reply.strip()}')
+
+
+def pause_compositor_animations(cleanup):
+    try:
+        current = json.loads(hypr('-j', 'getoption', 'animations:enabled'))
+        if current.get('bool', current.get('int')) != 1:
+            return
+        cleanup.callback(set_compositor_animations, True)
+        set_compositor_animations(False)
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+        print(f'Could not pause Hyprland animations: {error}', flush=True)
+
+
 def reconcile_rotation(transform, applied):
     monitors = json.loads(hypr('-j', 'monitors'))
     panel = next((m for m in monitors if m['name'].startswith('eDP-')
@@ -141,7 +159,9 @@ def reconcile_rotation(transform, applied):
     desired = panel['name'], transform
     rotate_panel = panel.get('transform') != transform
     if rotate_panel:
-        with rotation_overlay(panel['name'], panel.get('transform'), transform) as signal:
+        with ExitStack() as cleanup, rotation_overlay(panel['name'], panel.get('transform'), transform) as signal:
+            if signal is not None:
+                pause_compositor_animations(cleanup)
             apply_rotation(*desired, True)
             if signal is not None:
                 signal.write_text('rotated')

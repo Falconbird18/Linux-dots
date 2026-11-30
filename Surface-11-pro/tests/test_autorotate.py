@@ -1,5 +1,5 @@
 """Run with python3 -m unittest discover -s Surface-11-pro/tests -p 'test_autorotate.py'."""
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -150,12 +150,32 @@ class RotationTests(unittest.TestCase):
             for signal in (state, None):
                 with self.subTest(overlay_available=signal is not None):
                     with (patch.object(rotation, 'rotation_overlay', return_value=nullcontext(signal)) as overlay,
-                          patch.object(rotation, 'apply_rotation') as apply):
+                          patch.object(rotation, 'apply_rotation') as apply,
+                          patch.object(rotation, 'pause_compositor_animations') as pause):
                         self.assertEqual(rotation.reconcile_rotation(1, ('eDP-1', 0)), ('eDP-1', 1))
                     overlay.assert_called_once_with('eDP-1', 0, 1)
                     apply.assert_called_once_with('eDP-1', 1, True)
                     if signal is not None:
+                        pause.assert_called_once()
                         self.assertEqual(state.read_text(), 'rotated')
+                    else:
+                        pause.assert_not_called()
+
+    @patch.object(rotation, 'hypr')
+    def test_compositor_animations_restore_after_rotation_failure(self, ipc):
+        ipc.side_effect = ['{"bool":true}', 'ok', 'ok']
+        with self.assertRaisesRegex(RuntimeError, 'rotation failed'):
+            with ExitStack() as cleanup:
+                rotation.pause_compositor_animations(cleanup)
+                raise RuntimeError('rotation failed')
+        self.assertIn('enabled=false', ipc.call_args_list[1].args[1])
+        self.assertIn('enabled=true', ipc.call_args_list[2].args[1])
+
+    @patch.object(rotation, 'hypr', return_value='{"int":0}')
+    def test_disabled_compositor_animations_stay_disabled(self, ipc):
+        with ExitStack() as cleanup:
+            rotation.pause_compositor_animations(cleanup)
+        ipc.assert_called_once_with('-j', 'getoption', 'animations:enabled')
 
     @patch.object(rotation, 'hypr', return_value='[{"name":"HDMI-A-1","transform":0},'
                                                    '{"name":"eDP-1","dpmsStatus":false}]')
