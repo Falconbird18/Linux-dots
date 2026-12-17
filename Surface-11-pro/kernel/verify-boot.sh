@@ -56,20 +56,6 @@ if installed != current or not any(a.startswith('root=') for a in installed):
 print('PASS: new boot entry references the correct files and preserves root/options')
 print(path.read_text().rstrip())
 
-running = Path('/proc/sys/kernel/osrelease').read_text().strip()
-if running != release:
-    # The older installer used this fixed entry name; versioned installs use
-    # the release itself. Check whichever describes the current working kernel.
-    candidates = [esp / 'loader/entries' / f'{running}.conf',
-                  esp / 'loader/entries/surface11-camera1.conf']
-    for candidate in candidates:
-        if candidate.is_file() and running in candidate.read_text():
-            entry(candidate)
-            print(f'PASS: working {running} fallback entry and its boot files remain')
-            break
-    else:
-        raise SystemExit(f'ERROR: cannot verify a fallback entry for {running}')
-
 secure_boot = list(Path('/sys/firmware/efi/efivars').glob('SecureBoot-*'))
 if len(secure_boot) != 1:
     raise SystemExit('ERROR: cannot determine UEFI Secure Boot state')
@@ -91,4 +77,6 @@ for module in imx681 ov13858 intel_ipu7 btintel_pcie v4l2loopback; do
   [[ $magic == "$release "* ]] || fail "Wrong module release for $module: $magic"
 done
 echo 'PASS: installed camera, IPU7, Bluetooth and loopback modules match the target kernel'
+bash "$SCRIPT_DIR/maintain-boot.sh" --dry-run >/dev/null
+echo 'PASS: the installed stock Arch kernel has a complete EFI boot entry'
 echo 'PASS: pre-reboot file checks complete; boot-time hardware validation remains'

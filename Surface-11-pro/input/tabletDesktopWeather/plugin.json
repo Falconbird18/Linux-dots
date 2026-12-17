@@ -1,0 +1,11 @@
+{
+    "id": "tabletDesktopWeather",
+    "name": "Tablet Weather",
+    "description": "Current conditions on the DMS desktop.",
+    "version": "1.0.0",
+    "author": "Linux-dots",
+    "type": "desktop",
+    "component": "./Weather.qml",
+    "icon": "cloud",
+    "requires_dms": ">=2.1.0"
+}

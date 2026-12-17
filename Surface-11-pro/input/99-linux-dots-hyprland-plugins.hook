@@ -1,0 +1,16 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/bin/Hyprland
+Target = usr/lib/pkgconfig/aquamarine.pc
+Target = usr/lib/pkgconfig/hyprcursor.pc
+Target = usr/lib/pkgconfig/hyprgraphics.pc
+Target = usr/lib/pkgconfig/hyprlang.pc
+Target = usr/lib/pkgconfig/hyprutils.pc
+Target = usr/lib/pkgconfig/json-c.pc
+
+[Action]
+Description = Rebuilding Linux-dots Hyprland plugins
+When = PostTransaction
+Exec = /usr/bin/env -i PATH=/usr/bin /usr/bin/bash /usr/local/lib/linux-dots/hyprland-plugins/update.sh rebuild

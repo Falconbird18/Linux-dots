@@ -111,11 +111,11 @@ if ! mountpoint -q "$ESP"; then
     exit 1
 fi
 
-# Keep release-specific assets so the running kernel can remain available during an upgrade.
-# Back up this release when reinstalling it.
-BACKUP_DIR="$ESP/surface11-backups/$(date +%Y%m%d-%H%M%S)"
+# Keep the previous boot files in place until the new entry is complete.
+# Back up a reinstall on the root filesystem to conserve ESP space.
 if sudo test -f "$ESP/vmlinuz-$BOOT_STEM"; then
-    sudo mkdir -p "$BACKUP_DIR"
+    sudo install -d -m 0700 /var/backups/surface11-kernel
+    BACKUP_DIR=$(sudo mktemp -d /var/backups/surface11-kernel/XXXXXXXX)
     for file in "vmlinuz-$BOOT_STEM" "initramfs-$BOOT_STEM.img" "System.map-$BOOT_STEM" "config-$BOOT_STEM" "loader/entries/$ENTRY_NAME"; do
         ! sudo test -f "$ESP/$file" || sudo cp -a "$ESP/$file" "$BACKUP_DIR/"
     done

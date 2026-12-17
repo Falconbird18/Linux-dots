@@ -18,12 +18,13 @@ Usage: bash install-surface11.sh [install|status|cameras|camera-policy|quality|c
   touch         Install/repair tablet keyboard, touchscreen navigation and Dux Tablet Home.
   power-button  Tap to toggle the built-in display, hold to open the power menu.
   howdy         Install Howdy and its Dux setup plugin.
-  camera-quality [natural|balanced|detail]
+  camera-quality [natural|balanced|detail|recording]
                 Update only image processing, with live checks and rollback.
   quality       Measure exposure stability/clipping on both shared app routes.
   kernel        Build/install the patched kernel while booted into another kernel.
   kernel-build  Build only, using existing dependencies; no privileged changes.
-  kernel-cleanup Set the custom boot default and remove obsolete Surface kernels.
+  kernel-cleanup [--dry-run]
+                Keep the Surface and stock Arch kernels on /efi.
   verify-boot   Read-only checks of installed boot files; requires sudo.
   undo-cameras  Remove the webcam bridge, keeping kernel drivers and packages.
 
@@ -35,7 +36,8 @@ HELP
 }
 mode=${1:-install}
 case "$mode" in -h|--help|help) usage; exit 0;; esac
-[[ $# -le 1 || ( $mode == camera-quality && $# == 2 ) ]] || fail 'See --help for command arguments.'
+[[ $# -le 1 || ( $# == 2 && ( $mode == camera-quality || ( $mode == kernel-cleanup && $2 == --dry-run ) ) ) ]] ||
+  fail 'See --help for command arguments.'
 case "$mode" in install|status|cameras|camera-policy|quality|camera-quality|bluetooth|npu|npu-check|kernel|kernel-build|kernel-cleanup|verify-boot|rotation|touch|power-button|howdy|undo-cameras) ;; *) usage >&2; exit 2;; esac
 [[ $EUID -ne 0 ]] || fail 'Run as your desktop user, not with sudo before the whole command.'
 [[ $(uname -m) == x86_64 ]] || fail 'This is the Intel installer; Snapdragon/ARM models are unsupported.'
@@ -56,6 +58,8 @@ for helper in \
   kernel/verify-boot.sh \
   bluetooth/setup-bluetooth.sh \
   input/build-touch-observer.sh \
+  input/update-hyprland-plugins.sh \
+  input/99-linux-dots-hyprland-plugins.hook \
   input/touch-observer.cpp \
   input/touch-effects.py \
   input/touch-effects.qml \
@@ -83,6 +87,14 @@ for helper in \
   input/tabletHome/TabletIconButton.qml \
   input/tabletHome/TabletWidget.qml \
   input/tabletHome/TabletAppTile.qml \
+  input/tabletHome/TabletAppGrid.qml \
+  input/tabletHome/TabletTileDragArea.qml \
+  input/tabletDesktopWeather/plugin.json \
+  input/tabletDesktopWeather/Weather.qml \
+  input/tabletDesktopWallpaper/plugin.json \
+  input/tabletDesktopWallpaper/Wallpaper.qml \
+  input/tabletDesktopMedia/plugin.json \
+  input/tabletDesktopMedia/Media.qml \
   input/tabletHome/pin.py \
   input/tabletHome/screenshot.py \
   input/tabletHome/HomeButton.qml \
@@ -137,7 +149,7 @@ case "$mode" in
   bluetooth) bash "$SCRIPT_DIR/bluetooth/setup-bluetooth.sh" install ;;
   camera-policy) bash "$SCRIPT_DIR/camera/setup-system-cameras.sh" policy ;;
   kernel-build) bash "$SCRIPT_DIR/kernel/build-linux-kernel.sh" build ;;
-  kernel-cleanup) sudo bash "$SCRIPT_DIR/kernel/maintain-boot.sh" ;;
+  kernel-cleanup) sudo bash "$SCRIPT_DIR/kernel/maintain-boot.sh" "${@:2}" ;;
   verify-boot) sudo bash "$SCRIPT_DIR/kernel/verify-boot.sh" ;;
   touch) bash "$SCRIPT_DIR/input/setup-touch.sh" install ;;
   power-button) bash "$SCRIPT_DIR/input/setup-power-button.sh" ;;

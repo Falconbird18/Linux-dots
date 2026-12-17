@@ -57,8 +57,8 @@ Button {
         z: 5
         x: Math.max(0, (tile.width - badge.width) / 2 - width / 3)
         y: Math.max(0, (tile.height - badge.height) / 2 - 10 - height / 3)
-        width: 40
-        height: 40
+        width: Math.min(40, tile.width * 0.55, tile.height * 0.55)
+        height: width
         emphasized: true
         iconName: "close"
         Accessible.name: qsTr("Remove %1 from home").arg(tile.text)

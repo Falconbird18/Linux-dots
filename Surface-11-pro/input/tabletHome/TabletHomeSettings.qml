@@ -69,13 +69,6 @@ PluginSettings {
     }
 
     ToggleSetting {
-        settingKey: "showAppGrid"
-        label: qsTr("Show app grid")
-        description: qsTr("Show app icons on Tablet Home.")
-        defaultValue: true
-    }
-
-    ToggleSetting {
         settingKey: "autoHideNavigation"
         label: qsTr("Fade the navigation bar")
         description: qsTr("Fade the bottom gesture bar after four seconds of inactivity.")

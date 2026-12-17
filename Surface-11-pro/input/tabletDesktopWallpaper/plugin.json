@@ -1,0 +1,11 @@
+{
+    "id": "tabletDesktopWallpaper",
+    "name": "Tablet Wallpaper",
+    "description": "Wallpaper preview and chooser for this display.",
+    "version": "1.0.0",
+    "author": "Linux-dots",
+    "type": "desktop",
+    "component": "./Wallpaper.qml",
+    "icon": "image",
+    "requires_dms": ">=2.1.0"
+}

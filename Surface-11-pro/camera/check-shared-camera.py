@@ -5,6 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import time
 
+import gi
+gi.require_version('Gst', '1.0')
+from gi.repository import Gst
+
+Gst.init(None)  # Load the plugin registry before spawning capture threads.
+
 spec = importlib.util.spec_from_file_location('quality', Path(__file__).with_name('check-camera-quality.py'))
 quality = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(quality)

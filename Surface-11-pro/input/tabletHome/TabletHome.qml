@@ -9,6 +9,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Widgets
 import qs.Common
+import qs.Modules.Plugins
 import qs.Services
 
 Item {
@@ -26,9 +27,9 @@ Item {
     readonly property bool useDesktopBar: tabletHomeMode === "desktop-bar"
     readonly property bool autoHideNavigation: pluginData?.autoHideNavigation
         ?? pluginService?.loadPluginData(pluginId, "autoHideNavigation", true) ?? true
-    readonly property bool gridVisible: showAppGrid || editing
     property bool navigationVisible: true
     property bool editing: false
+    property bool gridOptionsOpen: false
     property bool library: false
     property string panel: ""
     property bool workspaceMode: false
@@ -48,7 +49,9 @@ Item {
     property int dragHomeTarget: -1
     property int dragDockTarget: -1
     property point dragPosition: Qt.point(0, 0)
-    property var homeGrid: null
+    property var appGrid: null
+    readonly property var homeGrid: appGrid?.activeGrid ?? null
+    property int homePage: 0
     property var previousDragSlots: []
     property var minimizingWindow: null
     property var minimizeImage: null
@@ -63,14 +66,18 @@ Item {
     property real unlockHomeScale: homeEntranceScale
     property bool usingDuxLockFallback: false
 
-    readonly property int pageSize: 12
+    property int gridColumns: boundedGridCount(pluginService?.loadPluginData(pluginId, "gridColumns", 6), 2, 10, 6)
+    property int gridRows: boundedGridCount(pluginService?.loadPluginData(pluginId, "gridRows", 2), 1, 6, 2)
+    readonly property int pageSize: gridColumns * gridRows
     readonly property int dockLimit: 6
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR")
     readonly property string session: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
     readonly property var tabletScreen: Quickshell.screens.find(screen => screen.name === "eDP-1") ?? null
     readonly property bool tabletMode: modeFile.loaded && modeFile.text().trim() === "1"
     readonly property bool tabletHomeEnabled: tabletMode || tabletHomeMode === "tablet-bar" || useDesktopBar
+    onTabletScreenChanged: Qt.callLater(ensureDesktopWidgets)
     onTabletHomeEnabledChanged: {
+        Qt.callLater(ensureDesktopWidgets);
         if (!tabletHomeEnabled && (editing || dragSource !== ""))
             finishEditing();
     }
@@ -85,8 +92,8 @@ Item {
     }
 
     Timer {
-        // Give the home surface a frame at its initial scale and let the wallpaper load.
-        interval: homeEntranceWallpaper.status === Image.Loading ? 850 : 32
+        // Give the home surface a frame at its initial scale.
+        interval: 32
         running: root.available && root.tabletHomeEnabled
             && root.unlockHomeScale === root.homeEntranceScale && !unlockHomeMotion.running
         onTriggered: unlockHomeMotion.settle(root.homeEntranceScale, 1)
@@ -120,16 +127,21 @@ Item {
     readonly property var workspaces: Array.from(Hyprland.workspaces.values)
         .filter(workspace => !workspace.name.startsWith("special") && workspace.monitor?.id === monitor?.id)
         .sort((a, b) => a.id - b.id)
-    readonly property var weather: WeatherService.weather
-    readonly property var media: MprisController.activePlayer
     readonly property string wallpaper: tabletScreen ? SessionData.getMonitorWallpaperImage(tabletScreen.name) : ""
     readonly property string hiddenWorkspace: "special:tablet-minimized"
     readonly property var defaultPins: installed(["zen", "sonora", "dev.duxlabs.files", "dev.duxlabs.calendar"])
 
-    readonly property var apps: {
-        void AppSearchService.cacheVersion;
-        return AppSearchService.getVisibleApplications().sort((a, b) => a.name.localeCompare(b.name));
+    property var apps: []
+
+    function refreshAppList() {
+        apps = AppSearchService.getVisibleApplications().slice().sort((a, b) => a.name.localeCompare(b.name));
     }
+
+    Connections {
+        target: AppSearchService
+        function onCacheVersionChanged() { Qt.callLater(root.refreshAppList); }
+    }
+
     readonly property var byId: {
         const entries = Object.create(null);
         for (const app of apps)
@@ -147,7 +159,7 @@ Item {
 
     property var savedSlots: pluginService?.loadPluginData(pluginId, "homeSlots", null) ?? null
     property var savedPins: pluginService?.loadPluginData(pluginId, "dockPins", null) ?? null
-    readonly property var slots: savedSlots ?? suggestedApps.slice(0, pageSize)
+    readonly property var slots: savedSlots ?? suggestedApps.slice(0, 12)
     readonly property var pins: savedPins ?? defaultPins
     readonly property var dockApps: pins.map(id => byId[id]).filter(Boolean)
     readonly property var dragApp: byId[dragId] ?? null
@@ -158,22 +170,60 @@ Item {
     readonly property var selectedApp: byId[selectedPin || slots[selected]] ?? null
     readonly property int pageCount: Math.max(1, Math.ceil(slots.length / pageSize))
     readonly property int editablePages: pageCount + ((editing || dragSource !== "") && slots.length > 0 ? 1 : 0)
-    onEditablePagesChanged: Qt.callLater(syncHomePages)
+    onEditablePagesChanged: homePage = Math.min(homePage, editablePages - 1)
 
-    function syncHomePages() {
-        while (homePages.count < editablePages)
-            homePages.append({});
-        if (homePages.count <= editablePages)
-            return;
-        if (pages.currentIndex >= editablePages) {
-            pages.contentItem.cancelFlick();
-            pages.setCurrentIndex(editablePages - 1);
-            pages.contentItem.positionViewAtIndex(editablePages - 1, ListView.Beginning);
-        }
-        homePages.remove(editablePages, homePages.count - editablePages);
+    function registerAppGrid(grid) {
+        appGrid = grid;
+        if (!pluginService?.loadPluginData(pluginId, "fullWidthGridInitialized", false))
+            Qt.callLater(initializeFullWidthGrid);
     }
 
-    ListModel { id: homePages }
+    function initializeFullWidthGrid() {
+        if (appGrid && !pluginService?.loadPluginData(pluginId, "fullWidthGridInitialized", false)
+                && appGrid.fillWidth())
+            pluginService.savePluginData(pluginId, "fullWidthGridInitialized", true);
+    }
+
+    function boundedGridCount(value, minimum, maximum, fallback) {
+        return Number.isInteger(value) ? Math.max(minimum, Math.min(maximum, value)) : fallback;
+    }
+
+    function resizeAppGrid(columns, rows) {
+        const nextColumns = boundedGridCount(columns, 2, 10, gridColumns);
+        const nextRows = boundedGridCount(rows, 1, 6, gridRows);
+        if (!pluginService || (nextColumns === gridColumns && nextRows === gridRows))
+            return;
+        finishDrag(false);
+        const firstSlot = homePage * pageSize;
+        if (nextColumns !== gridColumns && pluginService.savePluginData(pluginId, "gridColumns", nextColumns))
+            gridColumns = nextColumns;
+        if (nextRows !== gridRows && pluginService.savePluginData(pluginId, "gridRows", nextRows))
+            gridRows = nextRows;
+        homePage = Math.min(editablePages - 1, Math.floor(firstSlot / pageSize));
+    }
+
+    function startEditing() {
+        if (!available || !tabletHomeEnabled || DesktopWidgetRegistry.editing)
+            return;
+        selected = -1;
+        selectedPin = "";
+        editing = true;
+    }
+
+    Connections {
+        target: DesktopWidgetRegistry
+        function onEditingChanged() {
+            if (DesktopWidgetRegistry.editing && root.editing)
+                root.finishEditing();
+        }
+    }
+
+    function unregisterAppGrid(grid) {
+        if (appGrid === grid)
+            appGrid = null;
+        if (dragSource === "home" && appGrid === null)
+            finishDrag(false);
+    }
 
     readonly property var libraryApps: {
         const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -370,9 +420,12 @@ Item {
     }
 
     function beginDrag(source, index, app, item, x, y) {
-        if (!app)
+        if (!app || DesktopWidgetRegistry.editing)
             return;
-        editing = true;
+        if (!editing)
+            startEditing();
+        if (!editing)
+            return;
         dragSource = source;
         dragIndex = index;
         dragId = app.id;
@@ -384,25 +437,15 @@ Item {
     function updateDrag(item, x, y) {
         if (dragSource === "")
             return;
-        dragPosition = item.mapToItem(layout, x, y);
+        dragPosition = item.mapToGlobal(x, y);
         updateDropTarget();
     }
 
     function updateDropTarget() {
         if (!dragSource)
             return;
-        const dockTarget = homeDock.dropIndex(layout, dragPosition);
-        let homeTarget = -1;
-        if (dockTarget === -1 && homeGrid) {
-            const point = homeGrid.mapFromItem(layout, dragPosition.x, dragPosition.y);
-            if (point.x >= 0 && point.x < homeGrid.width && point.y >= 0 && point.y < homeGrid.height) {
-                const columns = homeGrid.columns;
-                const rows = Math.ceil(pageSize / columns);
-                const column = Math.floor(point.x * columns / homeGrid.width);
-                const row = Math.floor(point.y * rows / homeGrid.height);
-                homeTarget = pages.currentIndex * pageSize + Math.min(row * columns + column, pageSize - 1);
-            }
-        }
+        const dockTarget = homeDock.visible ? homeDock.dropIndex(dragPosition) : -1;
+        const homeTarget = dockTarget < 0 ? (appGrid?.dropSlot(dragPosition) ?? -1) : -1;
         if (homeTarget === dragHomeTarget && dockTarget === dragDockTarget)
             return;
         previousDragSlots = displaySlots;
@@ -428,18 +471,17 @@ Item {
         } else if (homeTarget >= 0) {
             if (saveSlots(insertSlot(slots, appId, homeTarget)) && source === "dock")
                 savePins(pins.filter(id => id !== appId));
-            syncHomePages();
-            pages.currentIndex = Math.min(pageCount - 1, Math.floor(homeTarget / pageSize));
+            homePage = Math.min(pageCount - 1, Math.floor(homeTarget / pageSize));
         }
     }
 
     Timer {
-        readonly property int direction: root.dragPosition.x < 34 ? -1 : root.dragPosition.x > layout.width - 34 ? 1 : 0
+        readonly property int direction: root.appGrid?.pageDirection(root.dragPosition) ?? 0
         running: root.dragSource !== "" && root.dragDockTarget < 0 && direction !== 0
         repeat: true
         interval: 570
         onTriggered: {
-            pages.currentIndex = Math.max(0, Math.min(pages.count - 1, pages.currentIndex + direction));
+            root.homePage = Math.max(0, Math.min(root.editablePages - 1, root.homePage + direction));
             Qt.callLater(root.updateDropTarget);
         }
     }
@@ -481,24 +523,6 @@ Item {
         PopoutService.notificationCenterPopout?.close();
         loader.active = true;
         quickSettingsOpen.restart();
-    }
-
-    function openWallpaperChooser() {
-        const loader = PopoutService.dankDashPopoutLoader;
-        if (!available || !loader)
-            return;
-        PopoutService.closeControlCenter();
-        PopoutService.closeNotificationCenter();
-        loader.active = true;
-
-        const dash = loader.item;
-        if (!dash)
-            return;
-        dash.triggerScreen = tabletScreen;
-        dash.setTriggerPosition(tabletScreen.width / 2 - 24, 42, 48, "center",
-                                tabletScreen, SettingsData.Position.Top, 0, 8,
-                                { useOverlayLayer: true });
-        PopoutService.openDankDash("wallpaper");
     }
 
     function openNotifications() {
@@ -584,6 +608,108 @@ Item {
         switchWorkspace(id);
     }
 
+    Component {
+        id: desktopGeometry
+        DesktopWidgetGeometry {}
+    }
+
+    function widgetObstacles() {
+        const result = [];
+        for (const instance of SettingsData.desktopWidgetInstances) {
+            if (!instance.enabled || !DesktopWidgetRegistry.showsOnScreen(
+                    instance.config?.displayPreferences ?? ["all"], tabletScreen))
+                continue;
+            const size = DesktopWidgetRegistry.getDefaultSize(instance.widgetType);
+            const geometry = desktopGeometry.createObject(root, {
+                instanceId: instance.id, instanceData: instance, screen: tabletScreen,
+                defaultWidth: size.width, defaultHeight: size.height
+            });
+            if (!geometry)
+                continue;
+            result.push(Qt.rect(geometry.widgetX, geometry.widgetY, geometry.widgetWidth, geometry.widgetHeight));
+            geometry.destroy();
+        }
+        return result;
+    }
+
+    function freeWidgetPosition(preferred, step, obstacles) {
+        let best = preferred;
+        let distance = Infinity;
+        const right = tabletScreen.width - preferred.width;
+        const bottom = tabletScreen.height - preferred.height - 2 * step;
+        for (let y = 2 * step; y <= bottom; y += step) {
+            for (let x = preferred.width === tabletScreen.width ? 0 : step; x <= right; x += step) {
+                if (obstacles.some(box => x < box.x + box.width && x + preferred.width > box.x
+                        && y < box.y + box.height && y + preferred.height > box.y))
+                    continue;
+                const candidateDistance = Math.abs(x - preferred.x) + Math.abs(y - preferred.y);
+                if (candidateDistance < distance) {
+                    best = Qt.rect(x, y, preferred.width, preferred.height);
+                    distance = candidateDistance;
+                }
+            }
+        }
+        return best;
+    }
+
+    function ensureDesktopWidgets() {
+        if (!chromeReady || !tabletHomeEnabled || !tabletScreen || !pluginService
+                || pluginService.loadPluginData(pluginId, "nativeDesktopWidgetsMigrated", false))
+            return;
+        const weatherType = pluginService.availablePlugins.materialWeather ? "materialWeather" : "tabletDesktopWeather";
+        const widgets = [
+            [pluginId, qsTr("Tablet Apps")],
+            ["desktopClock", qsTr("Clock")],
+            [weatherType, qsTr("Weather")],
+            ["tabletDesktopWallpaper", qsTr("Wallpaper")],
+            ["tabletDesktopMedia", qsTr("Media and Battery")]
+        ];
+        if (widgets.some(([type]) => type !== "desktopClock" && !pluginService.availablePlugins[type]))
+            return;
+
+        const key = SettingsData.getScreenDisplayName(tabletScreen);
+        const step = Math.max(10, SessionData.getWidgetGridSetting(false, key, "size", 40));
+        const snap = value => Math.floor(value / step) * step;
+        const width = tabletScreen.width;
+        const height = tabletScreen.height;
+        const columns = width >= 1080 ? 4 : 2;
+        const cardWidth = Math.max(160, snap(Math.min(280, (width - step * (columns + 1)) / columns)));
+        const cardHeight = Math.max(110, snap(Math.min(180, height / 6)));
+        const gridWidth = width;
+        const gridHeight = Math.max(240, snap(Math.min(320, height * 0.36)));
+        const obstacles = widgetObstacles();
+        for (const [index, [type, name]] of widgets.entries()) {
+            const exists = SettingsData.desktopWidgetInstances.some(instance => instance.widgetType === type
+                && DesktopWidgetRegistry.showsOnScreen(instance.config?.displayPreferences ?? ["all"], tabletScreen));
+            if (exists)
+                continue;
+            const instance = SettingsData.createDesktopWidgetInstance(type, name,
+                Object.assign(DesktopWidgetRegistry.getDefaultConfig(type), { displayPreferences: [tabletScreen.name] }));
+            if (index === 0 && !showAppGrid)
+                SettingsData.updateDesktopWidgetInstance(instance.id, { enabled: false });
+            const w = index === 0 ? gridWidth : cardWidth;
+            const h = index === 0 ? gridHeight : cardHeight;
+            const card = index - 1;
+            const x = index === 0 ? 0
+                : snap((width - columns * (w + step) + step) / 2) + (card % columns) * (w + step);
+            const y = index === 0 ? Math.min(snap(height - h - 2 * step),
+                2 * step + Math.ceil(4 / columns) * (cardHeight + step))
+                : 2 * step + Math.floor(card / columns) * (h + step);
+            const position = freeWidgetPosition(Qt.rect(Math.max(0, x), Math.max(0, y), w, h), step, obstacles);
+            SessionData.updateDesktopWidgetInstancePosition(instance.id, key, {
+                x: position.x, y: position.y, width: position.width, height: position.height
+            });
+            if (index !== 0 || showAppGrid)
+                obstacles.push(position);
+        }
+        pluginService.savePluginData(pluginId, "nativeDesktopWidgetsMigrated", true);
+    }
+
+    Connections {
+        target: root.pluginService
+        function onPluginListUpdated() { Qt.callLater(root.ensureDesktopWidgets); }
+    }
+
     function syncDesktopChrome(restoring = false) {
         const hideBars = !restoring && hideDesktopBars;
         const hideChrome = !restoring && hideDesktopChrome;
@@ -592,8 +718,7 @@ Item {
         if ((hideBars || hideChrome) && chromeSnapshot === null) {
             chromeSnapshot = {
                 bars: SettingsData.barConfigs.filter(config => config.enabled !== false).map(config => config.id),
-                docks: SettingsData.dockConfigs.filter(config => config.enabled === true).map(config => config.id),
-                widgets: SettingsData.desktopWidgetInstances.filter(widget => widget.enabled !== false).map(widget => widget.id)
+                docks: SettingsData.dockConfigs.filter(config => config.enabled === true).map(config => config.id)
             };
             pluginService.savePluginState(pluginId, "desktopChrome", chromeSnapshot);
         }
@@ -607,10 +732,6 @@ Item {
             if (SettingsData.dockConfigs.find(config => config.id === id)?.enabled !== !hideChrome)
                 SettingsData.updateDockConfig(id, { enabled: !hideChrome });
         }
-        for (const id of chromeSnapshot.widgets) {
-            if (SettingsData.desktopWidgetInstances.find(widget => widget.id === id)?.enabled !== !hideChrome)
-                SettingsData.updateDesktopWidgetInstance(id, { enabled: !hideChrome });
-        }
         if (!hideBars && !hideChrome) {
             chromeSnapshot = null;
             pluginService.removePluginStateKey(pluginId, "desktopChrome");
@@ -620,15 +741,22 @@ Item {
     Component.onCompleted: {
         chromeSnapshot = pluginService?.loadPluginState(pluginId, "desktopChrome", null) ?? null;
         chromeReady = true;
-        syncHomePages();
+        refreshAppList();
+        if (chromeSnapshot && Array.isArray(chromeSnapshot.widgets)) {
+            for (const id of chromeSnapshot.widgets) {
+                if (SettingsData.getDesktopWidgetInstance(id)?.enabled === false)
+                    SettingsData.updateDesktopWidgetInstance(id, { enabled: true });
+            }
+            chromeSnapshot = { bars: chromeSnapshot.bars ?? [], docks: chromeSnapshot.docks ?? [] };
+            pluginService.savePluginState(pluginId, "desktopChrome", chromeSnapshot);
+        }
+        Qt.callLater(ensureDesktopWidgets);
         if (keyboardPaletteFile.path)
             keyboardPaletteFile.setText(JSON.stringify(keyboardPalette));
         syncDesktopChrome();
     }
 
     Component.onDestruction: {
-        if (weatherSubscribed)
-            WeatherService.removeRef();
         syncDesktopChrome(true);
     }
 
@@ -663,7 +791,7 @@ Item {
     function homePosition(window) {
         const app = windowApp(window);
         const destination = homeDock.pinItem(app?.id);
-        const slot = slots.indexOf(app?.id) - pages.currentIndex * pageSize;
+        const slot = slots.indexOf(app?.id) - homePage * pageSize;
         const tile = destination ?? (slot >= 0 && slot < pageSize ? homeGrid?.tileAt(slot) : null);
         const target = tile?.iconBadge ?? homeDock;
         const center = target.mapToGlobal(target.width / 2, target.height / 2);
@@ -984,10 +1112,9 @@ Item {
         return true;
     }
 
-    function tapSlot(index) {
+    function tapSlot(index, tile) {
         const app = byId[slots[index]];
         if (!editing) {
-            const tile = homeGrid?.tileAt(index - pages.currentIndex * pageSize);
             launch(app, tile ? iconBounds(tile.iconBadge) : null);
             return;
         }
@@ -1009,7 +1136,7 @@ Item {
         if (slots.includes(app.id))
             return;
         const next = slots.slice();
-        const start = pages.currentIndex * pageSize;
+        const start = homePage * pageSize;
         let index = start;
         while (next[index])
             index++;
@@ -1018,8 +1145,7 @@ Item {
         next[index] = app.id;
         saveSlots(next);
         closeLibrary();
-        syncHomePages();
-        pages.currentIndex = Math.floor(index / pageSize);
+        homePage = Math.floor(index / pageSize);
     }
 
     function removeSlot(index) {
@@ -1101,19 +1227,17 @@ Item {
     }
 
     function finishEditing() {
+        if (editing)
+            appGrid?.prepareEditExit(Math.min(homePage, pageCount - 1));
         finishDrag(false);
         selected = -1;
         selectedPin = "";
         closeLibrary();
+        gridOptionsOpen = false;
         editing = false;
     }
 
     onAvailableChanged: {
-        if (available)
-            WeatherService.addRef();
-        else if (weatherSubscribed)
-            WeatherService.removeRef();
-        weatherSubscribed = available;
         if (!available) {
             tabletPower.open = false;
             finishRestore();
@@ -1133,8 +1257,6 @@ Item {
                 finishEditing();
         }
     }
-
-    property bool weatherSubscribed: false
 
     FileView {
         id: modeFile
@@ -1168,23 +1290,13 @@ Item {
         color: "transparent"
         exclusionMode: root.useDesktopBar ? ExclusionMode.Normal : ExclusionMode.Ignore
         exclusiveZone: 0
-        WlrLayershell.layer: WlrLayer.Bottom
+        WlrLayershell.layer: root.editing ? WlrLayer.Overlay : WlrLayer.Bottom
         WlrLayershell.namespace: "surface11-tablet-home"
         WlrLayershell.keyboardFocus: root.library ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
         mask: Region {
-            item: layout.visible ? layout : null
-            Region { item: pages.visible && root.gridVisible ? pages : null }
-        }
-
-        Image {
-            id: homeEntranceWallpaper
-            anchors.fill: parent
-            source: root.wallpaper ? Paths.toFileUrl(root.wallpaper) : ""
-            asynchronous: true
-            fillMode: Image.PreserveAspectCrop
-            scale: root.unlockHomeScale
-            visible: root.tabletHomeEnabled && status === Image.Ready && scale > 1
-            opacity: Math.min(1, (scale - 1) * 120)
+            Region { item: root.editing && layout.visible ? editToolbar : null }
+            Region { item: root.library && layout.visible ? appLibrary : null }
+            Region { item: homeDock.visible && layout.visible ? homeDock : null }
         }
 
         Repeater {
@@ -1225,7 +1337,6 @@ Item {
             visible: root.tabletHomeEnabled
             scale: root.unlockHomeScale
 
-            readonly property bool portrait: desktop.height > desktop.width
             width: root.homeWidth(parent.width, parent.height)
             anchors {
                 horizontalCenter: parent.horizontalCenter
@@ -1234,323 +1345,15 @@ Item {
                 bottom: parent.bottom
                 bottomMargin: 20
             }
-            spacing: portrait ? 14 : 10
+            spacing: desktop.height > desktop.width ? 14 : 10
 
-            RowLayout {
-                Layout.fillWidth: true
-                // Keep the home page below the edit toolbar in both modes.
-                opacity: root.editing ? 1 : 0
-                enabled: root.editing
-
-                Item { Layout.fillWidth: true }
-
-                HomeButton {
-                    visible: !root.library
-                    text: qsTr("App library")
-                    onClicked: {
-                        root.selected = -1;
-                        root.selectedPin = "";
-                        root.library = true;
-                    }
-                }
-
-                TabletIconButton {
-                    visible: root.library
-                    iconName: "arrow_back"
-                    Accessible.name: qsTr("Back")
-                    onClicked: root.closeLibrary()
-                }
-
-                HomeButton {
-                    visible: !root.library
-                    text: qsTr("Done")
-                    emphasized: true
-                    onClicked: root.finishEditing()
-                }
-            }
-
-            GridLayout {
-                readonly property real shelfHeight: layout.portrait || layout.width < 680
-                    ? Math.min(336, desktop.height * 0.35)
-                    : Math.min(228, desktop.height * 0.27)
-
-                visible: !root.library
-                Layout.fillWidth: true
-                Layout.minimumHeight: shelfHeight
-                Layout.preferredHeight: shelfHeight
-                Layout.maximumHeight: shelfHeight
-                columns: layout.portrait || layout.width < 680 ? 2 : 4
-                rowSpacing: 12
-                columnSpacing: 12
-
-                TabletWidget {
-                    tint: Theme.primaryContainer
-                    foreground: Theme.onPrimaryContainer
-                    iconName: "schedule"
-                    headline: Qt.formatTime(clock.date, SettingsData.use24HourClock ? "HH:mm" : "h:mm")
-                    detail: Qt.formatDate(clock.date, "ddd, MMM d")
-
-                    TabletIconButton {
-                        visible: !!root.weather.city
-                        anchors { top: parent.top; right: parent.right; margins: 10 }
-                        iconName: "location_on"
-                        Accessible.name: qsTr("Open map of %1").arg(root.weather.city)
-                        ToolTip.visible: hovered
-                        ToolTip.text: root.weather.city
-                        onClicked: Qt.openUrlExternally("https://www.openstreetmap.org/search?query="
-                            + encodeURIComponent([root.weather.city, root.weather.country].filter(Boolean).join(", ")))
-                    }
-                }
-
-                TabletWidget {
-                    tint: Theme.surfaceContainerHigh
-                    iconName: root.weather.available ? WeatherService.getWeatherIcon(root.weather.wCode, root.weather.isDay) : "cloud"
-                    headline: root.weather.available ? WeatherService.currentTempText() : qsTr("Weather")
-                    detail: root.weather.available ? WeatherService.getWeatherCondition(root.weather.wCode)
-                                                   : qsTr("Unavailable")
-                }
-
-                TabletWidget {
-                    tint: Theme.tertiaryContainer
-                    foreground: Theme.onTertiaryContainer
-                    iconName: "image"
-                    picture: root.wallpaper ? Paths.toFileUrl(root.wallpaper) : ""
-                    headline: picture ? "" : qsTr("Wallpaper")
-
-                    Button {
-                        anchors.fill: parent
-                        enabled: !root.editing
-                        Accessible.name: qsTr("Choose wallpaper")
-                        background: Rectangle {
-                            color: parent.down ? Theme.withAlpha(Theme.surface, 0.18) : "transparent"
-                            radius: 31
-                        }
-                        contentItem: Item {}
-                        onClicked: root.openWallpaperChooser()
-                    }
-                }
-
-                TabletWidget {
-                    visible: !root.media?.trackTitle
-                    tint: Theme.secondaryContainer
-                    foreground: Theme.onSecondaryContainer
-                    iconName: BatteryService.isCharging ? "battery_charging_full" : "battery_full"
-                    headline: BatteryService.batteryAvailable ? BatteryService.displayBatteryLevelText + "%" : qsTr("Media")
-                    detail: BatteryService.batteryAvailable ? BatteryService.batteryStatus : ""
-                }
-
-                Rectangle {
-                    id: nowPlaying
-                    visible: !!root.media?.trackTitle
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: 1
-                    radius: 31
-                    color: Theme.secondaryContainer
-                    property real elapsed: 0
-
-                    function updateProgress() { elapsed = root.media?.position ?? 0; }
-                    onVisibleChanged: updateProgress()
-                    Connections {
-                        target: root.media
-                        function onPositionChanged() { nowPlaying.updateProgress(); }
-                        function onTrackTitleChanged() { nowPlaying.updateProgress(); }
-                    }
-                    Timer {
-                        interval: 1000
-                        repeat: true
-                        running: nowPlaying.visible && !!root.media?.isPlaying
-                        onTriggered: nowPlaying.updateProgress()
-                    }
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: nowPlaying.height < 150 ? 10 : 15
-                        spacing: 5
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 9
-                            ClippingRectangle {
-                                Layout.preferredWidth: 46
-                                Layout.preferredHeight: 46
-                                radius: 13
-                                color: Theme.surfaceContainerHigh
-                                TabletGlyph {
-                                    anchors.centerIn: parent
-                                    glyph: "graphic_eq"
-                                    color: Theme.surfaceText
-                                }
-                                Image {
-                                    anchors.fill: parent
-                                    asynchronous: true
-                                    source: root.media?.trackArtUrl ?? ""
-                                    fillMode: Image.PreserveAspectCrop
-                                }
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: root.media?.trackTitle ?? ""
-                                    elide: Text.ElideRight
-                                    color: Theme.onSecondaryContainer
-                                    font.pixelSize: 17
-                                    font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: root.media?.trackArtist ?? ""
-                                    elide: Text.ElideRight
-                                    color: Theme.onSecondaryContainer
-                                    opacity: 0.8
-                                    font.pixelSize: 13
-                                }
-                            }
-                        }
-
-                        Item { Layout.fillHeight: true }
-                        Rectangle {
-                            visible: (root.media?.length ?? 0) > 0
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 4
-                            radius: 2
-                            color: Theme.withAlpha(Theme.onSecondaryContainer, 0.25)
-                            Rectangle {
-                                height: parent.height
-                                width: parent.width * Math.max(0, Math.min(1, nowPlaying.elapsed / Math.max(1, root.media?.length ?? 0)))
-                                radius: 2
-                                color: Theme.onSecondaryContainer
-                            }
-                        }
-                        RowLayout {
-                            Layout.alignment: Qt.AlignHCenter
-                            spacing: 6
-                            TabletIconButton {
-                                Layout.preferredWidth: 42
-                                Layout.preferredHeight: 38
-                                iconName: "skip_previous"
-                                Accessible.name: qsTr("Previous track")
-                                enabled: !!root.media?.canGoPrevious
-                                onClicked: root.media?.previous()
-                            }
-                            TabletIconButton {
-                                Layout.preferredWidth: 55
-                                Layout.preferredHeight: 38
-                                emphasized: true
-                                iconName: root.media?.isPlaying ? "pause" : "play_arrow"
-                                Accessible.name: root.media?.isPlaying ? qsTr("Pause") : qsTr("Play")
-                                enabled: !!root.media?.canTogglePlaying
-                                onClicked: root.media?.togglePlaying()
-                            }
-                            TabletIconButton {
-                                Layout.preferredWidth: 42
-                                Layout.preferredHeight: 38
-                                iconName: "skip_next"
-                                Accessible.name: qsTr("Next track")
-                                enabled: !!root.media?.canGoNext
-                                onClicked: root.media?.next()
-                            }
-                        }
-                    }
-                }
-            }
-
-            SwipeView {
-                id: pages
-                readonly property real sideInset: Math.max(0, (desktop.width - layout.width) / 2)
-
-                Layout.fillWidth: true
+            Item {
                 Layout.fillHeight: true
-                Layout.leftMargin: -sideInset
-                Layout.rightMargin: -sideInset
-                spacing: 72
                 visible: !root.library
-                opacity: root.gridVisible ? 1 : 0
-                enabled: root.gridVisible
-                interactive: root.dragSource === "" && !root.minimizingWindow && !root.restoringWindow
-                clip: true
-                onCountChanged: {
-                    if (count > 0 && currentIndex >= count)
-                        currentIndex = count - 1;
-                }
-
-                Repeater {
-                    model: homePages
-
-                    Loader {
-                        id: page
-
-                        required property int index
-                        active: SwipeView.isCurrentItem || SwipeView.isNextItem || SwipeView.isPreviousItem
-                             || (root.dragSource === "home" && Math.floor(root.dragIndex / root.pageSize) === index)
-                        onItemChanged: {
-                            if (SwipeView.isCurrentItem)
-                                root.homeGrid = item?.iconGrid ?? null;
-                        }
-                        SwipeView.onIsCurrentItemChanged: {
-                            if (SwipeView.isCurrentItem)
-                                root.homeGrid = item?.iconGrid ?? null;
-                        }
-
-                        sourceComponent: Item {
-                            readonly property alias iconGrid: grid
-                            Grid {
-                                id: grid
-                                function tileAt(index) { return homeTiles.itemAt(index); }
-
-                                anchors { horizontalCenter: parent.horizontalCenter; top: parent.top }
-                                columns: !layout.portrait && width >= 780 ? 6 : width >= 420 ? 4 : 3
-                                width: layout.width
-                                height: Math.min(parent.height, Math.ceil(root.pageSize / columns) * 168)
-
-                                Repeater {
-                                    id: homeTiles
-                                    model: root.pageSize
-
-                                    TabletAppTile {
-                                        id: homeTile
-
-                                        required property int index
-                                        readonly property int slot: page.index * root.pageSize + index
-                                        width: grid.width / grid.columns
-                                        height: grid.height / Math.ceil(root.pageSize / grid.columns)
-                                        app: root.byId[root.displaySlots[slot]] ?? null
-                                        emptyTarget: root.editing || root.dragSource !== ""
-                                        selected: root.selected === slot || root.dragHomeTarget === slot
-                                        displaced: root.dragSource !== "" && app?.id === root.dragId
-                                        onAppChanged: {
-                                            if (!app || root.dragSource === "" || displaced)
-                                                return;
-                                            const previous = root.previousDragSlots.indexOf(app.id) - page.index * root.pageSize;
-                                            if (previous >= 0 && previous < root.pageSize && previous !== index) {
-                                                slideFrom((previous % grid.columns - index % grid.columns) * width,
-                                                          (Math.floor(previous / grid.columns) - Math.floor(index / grid.columns)) * height);
-                                            }
-                                        }
-                                        wiggle: root.editing && root.dragSource === "" && !!app
-                                        wigglePhase: index % 3
-                                        showRemove: wiggle
-                                        onRemoveRequested: root.removeSlot(slot)
-
-                                        TileDragArea {
-                                            anchors.fill: parent
-                                            source: "home"
-                                            index: homeTile.slot
-                                            app: homeTile.app
-                                            onTapped: root.tapSlot(homeTile.slot)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             ColumnLayout {
+                id: appLibrary
                 visible: root.library
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -1598,52 +1401,90 @@ Item {
                 }
             }
 
-            RowLayout {
+            Rectangle {
+                id: editToolbar
                 Layout.alignment: Qt.AlignHCenter
-                visible: !root.library
-                opacity: root.editing ? 1 : 0
-                enabled: root.editing
-                spacing: 6
+                visible: root.editing
+                implicitWidth: editingActions.implicitWidth + 20
+                implicitHeight: editingActions.implicitHeight + 16
+                color: Theme.surfaceContainerHigh
+                border.color: Theme.withAlpha(Theme.outline, 0.40)
+                radius: 22
 
-                HomeButton {
-                    text: root.selectedApp && root.pins.includes(root.selectedApp.id) ? qsTr("Unpin") : qsTr("Pin")
-                    enabled: !!root.selectedApp && (root.pins.includes(root.selectedApp.id) || root.dockApps.length < root.dockLimit)
-                    onClicked: root.togglePin(root.selectedApp)
-                }
+                ColumnLayout {
+                    id: editingActions
+                    anchors.centerIn: parent
+                    spacing: 5
 
-            }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 5
 
-            Text {
-                Layout.alignment: Qt.AlignHCenter
-                visible: root.editing && !root.library && !!root.selectedApp
-                text: root.selectedApp?.name ?? ""
-                color: "white"
-                style: Text.Outline
-                styleColor: "#a6000000"
-                font.pixelSize: 15
-            }
-
-            RowLayout {
-                Layout.alignment: Qt.AlignHCenter
-                visible: !root.library && root.gridVisible && pages.count > 1
-
-                Repeater {
-                    model: pages.count
-                    delegate: Button {
-                        id: pageButton
-                        required property int index
-                        implicitWidth: 32
-                        implicitHeight: 34
-                        Accessible.name: qsTr("Home page %1").arg(index + 1)
-                        background: Rectangle {
-                            anchors.centerIn: parent
-                            width: pages.currentIndex === pageButton.index ? 20 : 8
-                            height: 8
-                            radius: height / 2
-                            color: pages.currentIndex === pageButton.index ? Theme.primary : Theme.withAlpha(Theme.surfaceText, 0.62)
-                            Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                        HomeButton {
+                            visible: !root.library
+                            text: qsTr("Add apps")
+                            onClicked: {
+                                root.selected = -1;
+                                root.selectedPin = "";
+                                root.gridOptionsOpen = false;
+                                root.library = true;
+                            }
                         }
-                        onClicked: pages.currentIndex = index
+
+                        TabletIconButton {
+                            visible: root.library
+                            iconName: "arrow_back"
+                            Accessible.name: qsTr("Back")
+                            onClicked: root.closeLibrary()
+                        }
+
+                        HomeButton {
+                            visible: !root.library && !!root.appGrid
+                            text: qsTr("Grid size")
+                            emphasized: root.gridOptionsOpen
+                            onClicked: root.gridOptionsOpen = !root.gridOptionsOpen
+                        }
+
+                        HomeButton {
+                            visible: !root.library && !!root.selectedApp
+                            text: root.pins.includes(root.selectedApp?.id) ? qsTr("Unpin") : qsTr("Pin")
+                            enabled: root.pins.includes(root.selectedApp?.id) || root.dockApps.length < root.dockLimit
+                            onClicked: root.togglePin(root.selectedApp)
+                        }
+
+                        HomeButton {
+                            text: qsTr("Done")
+                            emphasized: true
+                            onClicked: root.finishEditing()
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: root.gridOptionsOpen && !root.library
+                        spacing: 10
+
+                        Label { text: qsTr("Columns"); color: Theme.surfaceText }
+                        SpinBox {
+                            from: 2
+                            to: 10
+                            value: root.gridColumns
+                            Accessible.name: qsTr("Columns")
+                            onValueModified: root.resizeAppGrid(value, root.gridRows)
+                        }
+                        Label { text: qsTr("Rows"); color: Theme.surfaceText }
+                        SpinBox {
+                            from: 1
+                            to: 6
+                            value: root.gridRows
+                            Accessible.name: qsTr("Rows")
+                            onValueModified: root.resizeAppGrid(root.gridColumns, value)
+                        }
+                        HomeButton {
+                            text: qsTr("Fill width")
+                            enabled: !!root.appGrid
+                            onClicked: root.appGrid?.fillWidth()
+                        }
                     }
                 }
             }
@@ -1659,28 +1500,30 @@ Item {
 
         }
 
-        Item {
-            anchors.fill: layout
-            z: 5
-            visible: root.dragSource !== ""
-            onVisibleChanged: {
-                if (visible)
-                    lift.restart();
-            }
-            TabletAppTile {
-                x: root.dragPosition.x - width / 2
-                y: root.dragPosition.y - height / 2
-                width: 69
-                height: 69
-                compact: true
-                app: root.dragApp
-                opacity: 0.94
-                NumberAnimation on scale {
-                    id: lift
-                    running: false
-                    from: 0.94; to: 1.13; duration: 195
-                    easing.type: Easing.OutBack
-                }
+    }
+
+    PanelWindow {
+        screen: root.tabletScreen
+        visible: root.available && root.dragSource !== ""
+        anchors { top: true; bottom: true; left: true; right: true }
+        color: "transparent"
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "surface11-tablet-app-drag"
+        mask: Region {}
+
+        TabletAppTile {
+            x: root.dragPosition.x - (root.monitor?.x ?? 0) - width / 2
+            y: root.dragPosition.y - (root.monitor?.y ?? 0) - height / 2
+            width: 69
+            height: 69
+            compact: true
+            app: root.dragApp
+            opacity: 0.94
+            NumberAnimation on scale {
+                from: 0.94; to: 1.13; duration: 195
+                easing.type: Easing.OutBack
+                running: root.dragSource !== ""
             }
         }
     }
@@ -1960,58 +1803,14 @@ Item {
         }
     }
 
-    component TileDragArea: MouseArea {
-        id: pointer
-        required property string source
-        required property int index
-        required property var app
-        signal tapped
-        property bool held: false
-        property bool suppressTap: false
-        pressAndHoldInterval: 340
-        preventStealing: held
-
-        onPressed: {
-            held = false;
-            suppressTap = false;
-        }
-        onPressAndHold: mouse => {
-            if (!app)
-                return;
-            held = true;
-            suppressTap = true;
-            root.beginDrag(source, index, app, pointer, mouse.x, mouse.y);
-        }
-        onPositionChanged: mouse => {
-            if (held)
-                root.updateDrag(pointer, mouse.x, mouse.y);
-        }
-        onReleased: mouse => {
-            if (held) {
-                root.updateDrag(pointer, mouse.x, mouse.y);
-                held = false;
-                Qt.callLater(root.finishDrag, true);
-            }
-        }
-        onClicked: {
-            if (!suppressTap)
-                tapped();
-        }
-        onCanceled: {
-            const wasHeld = held;
-            held = false;
-            if (wasHeld)
-                root.finishDrag(false);
-        }
-    }
-
     component TabletDock: Rectangle {
         id: bar
         required property real availableWidth
         required property var entries
         property bool editable: false
         readonly property bool showDrawer: !editable || !root.editing
-        readonly property int count: entries.length + (showDrawer ? 1 : 0)
+        readonly property bool showEdit: editable && !root.editing
+        readonly property int count: entries.length + (showDrawer ? 1 : 0) + (showEdit ? 1 : 0)
         readonly property real cell: Math.min(58, (availableWidth - 20 - 3 * Math.max(0, count - 1)) / Math.max(1, count))
 
         implicitWidth: icons.implicitWidth + 20
@@ -2028,8 +1827,8 @@ Item {
             NumberAnimation { duration: 210; easing.type: Easing.OutCubic }
         }
 
-        function dropIndex(from, position) {
-            const point = bar.mapFromItem(from, position.x, position.y);
+        function dropIndex(position) {
+            const point = bar.mapFromGlobal(position.x, position.y);
             if (point.y < -10 || point.y > height + 10 || point.x < -25 || point.x > width + 25)
                 return -1;
             return Math.max(0, Math.min(root.dockLimit - 1, entries.length, Math.floor((point.x - 10) / (cell + 3))));
@@ -2061,8 +1860,9 @@ Item {
                         root.launch(app, origin);
                     }
 
-                    TileDragArea {
+                    TabletTileDragArea {
                         anchors.fill: parent
+                        controller: root
                         enabled: bar.editable
                         source: "dock"
                         index: dockTile.index
@@ -2070,6 +1870,17 @@ Item {
                         onTapped: root.tapPin(app, dockTile.iconBadge)
                     }
                 }
+            }
+
+            TabletIconButton {
+                visible: bar.showEdit
+                Layout.preferredWidth: bar.cell
+                Layout.preferredHeight: 58
+                iconName: "edit"
+                Accessible.name: qsTr("Edit apps")
+                ToolTip.visible: hovered
+                ToolTip.text: Accessible.name
+                onClicked: root.startEditing()
             }
 
             TabletIconButton {

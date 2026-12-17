@@ -122,11 +122,18 @@ With or without a keyboard attached:
   workspace. Fingers must arrive together and move horizontally roughly 12% of
   the screen. Small movements, vertical swipes, pinches, and four-finger gestures
   do not switch workspaces. Each gesture switches once until all fingers lift.
-- In Dux Settings → Plugins → Tablet Home, choose **Only in tablet mode**,
-  **Always, with the tablet bar**, or **Always, with the desktop bar**.
-  Tablet Home hides the desktop dock and widgets in all three modes whenever
-  it is visible. The same settings page controls the app grid and the bottom
-  gesture bar’s fade.
+- In Dux Settings → Plugins → Tablet Apps, choose **Only in tablet mode**,
+  **Always, with the tablet bar**, or **Always, with the desktop bar** for the
+  tablet dock and controls. The same settings page controls the bottom gesture
+  bar’s fade.
+- Use Dux’s desktop widget editor to move, resize, or hide **Tablet Apps** and
+  add any Dux desktop widgets. App positions and icon spacing use the display’s
+  widget grid. Select **Edit apps** in the dock or hold an app icon to edit the
+  app layout. **Grid size** supports 2–10 columns and 1–6 rows. **Fill width**
+  moves the swipe area to the display edges. The bottom dock has its own pins,
+  and you can drag apps between the widget and dock. The first tablet session after upgrading adds any missing
+  Clock, Weather, Wallpaper, and Media and Battery widgets to the tablet display.
+  Your existing widget placements, app pages, and dock pins are retained.
 
 The installer enables Squeekboard's required accessibility setting and sets a US
 layout only if no input layouts exist. It also enables native Wayland IME v3 in
@@ -145,22 +152,23 @@ events or switch workspaces. The built-in **edge** workspace gesture remains
 disabled because it previously broke taps on this Hyprland build.
 
 The observer is compiled against installed Hyprland headers and rejects a
-compositor/API hash mismatch. After upgrading Hyprland, log into the matching new
-version and rerun the touch installer to rebuild it. Libraries are replaced
-atomically so rerunning setup cannot truncate a loaded plugin. Build products
-are installed under `~/.local/lib/surface11/`, outside this source folder. The
-installer backs up Hyprland before adding the include and updates Dux through IPC.
+compositor/API hash mismatch. Normal touch setup registers it with a pacman hook
+that rebuilds it after Hyprland or its libraries update. The next Hyprland session
+uses the new library through `~/.local/lib/surface11/touch-observer.so`. The hook
+replaces the built library atomically. The installer backs up Hyprland before
+adding the include and updates Dux through IPC.
 
 Check `systemctl --user status surface11-touch.service`,
 `journalctl --user -u surface11-touch.service`, `hyprctl plugin list`, and
 `hyprctl configerrors`. `input/setup-touch.sh --configure-only` updates user files
-and compiles the observer using already installed dependencies; the normal touch
-command also installs missing packages. A configuration reload restarts the
-helper so cursor, keyboard and feedback state follow the current hardware mode.
+and keeps an existing hook-managed observer. When used on its own, it builds a
+local observer using already installed dependencies. A configuration reload
+restarts the helper so cursor, keyboard and feedback state follow the current
+hardware mode.
 
 ### Power button and tablet lock
 
-Run `bash install-surface11.sh power-button` and enable Tablet Home in Dux
+Run `bash install-surface11.sh power-button` and enable Tablet Apps in Dux
 Settings → Plugins. Tap the power button to turn the display on or off. Hold
 it for about a second for Screenshot, Lock screen, Suspend, Restart, and Shut
 down. Screenshot saves the full built-in display to the Screenshots folder in

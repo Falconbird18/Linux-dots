@@ -1,0 +1,11 @@
+{
+    "id": "tabletDesktopMedia",
+    "name": "Tablet Media and Battery",
+    "description": "Playback controls, with battery status when idle.",
+    "version": "1.0.0",
+    "author": "Linux-dots",
+    "type": "desktop",
+    "component": "./Media.qml",
+    "icon": "play_circle",
+    "requires_dms": ">=2.1.0"
+}

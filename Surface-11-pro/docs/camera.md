@@ -20,13 +20,17 @@ limited-range BT.709 color metadata at:
 | `/dev/video43` or `/dev/surface-rear-camera` | Surface Rear Camera | `surface11-camera-rear` |
 
 The relay requests 3200×1800 from the front ISP and 1920×1080 from the rear,
-then scales to 720p with Lanczos filtering. This avoids the CPU ISP's tight
+then scales to 720p. This avoids the CPU ISP's tight
 720p center crop and averages sensor noise without stretching the image.
 The rear mounting rotation is applied to the pixels.
 
 The default `natural` profile applies a five-neighbor median to luminance only,
 keeping the original luminance noise reduction while preserving color detail.
 `balanced` preserves the previous all-plane median, and `detail` disables it.
+Those three profiles use Lanczos scaling. The `recording` profile uses four-tap
+sinc downsampling, skips the spatial median, and converts directly to YUY2 so
+thin edges and vertical color detail survive. It works best with a well-lit
+subject because it retains more noise along with the detail.
 [GStreamer's filter implementation](https://github.com/GStreamer/gst-plugins-good/blob/master/gst/videofilter/gstvideomedian.c)
 confirms that `filtersize=5` is a five-neighbor cross, not a 5×5 kernel.
 
@@ -37,7 +41,7 @@ capture is slower.
 
 ## Changing image processing
 
-Use `bash install-surface11.sh camera-quality natural` (or `balanced` / `detail`)
+Use `bash install-surface11.sh camera-quality natural` (or `balanced`, `detail`, `recording`)
 for a targeted update. It validates both pipeline descriptions, checks live feeds
 before changing anything, saves the installed wrapper and existing profile override
 under `$XDG_STATE_HOME/surface11-camera/quality-backups/` (default `~/.local/state/`),
@@ -48,6 +52,20 @@ restarts the original configuration. Keep the selected backup directory: it
 contains the wrapper used by the service. Baseline failures leave the installed setup untouched.
 No packages, modules, firmware, IPA files, device rules or WirePlumber policy change.
 The chosen profile survives camera reinstalls through the service drop-in.
+
+The `recording` profile can use a private libcamera 0.8 build with the IMX681
+gain helper from this repository. It requires the matching GStreamer plugin and
+SoftISP IPA, built for the chosen install directory. On the tested machine,
+the build is installed under `~/.local/share/surface11-camera/libcamera-0.8.0`.
+
+```sh
+SURFACE11_RECORDING_LIBCAMERA="$HOME/.local/share/surface11-camera/libcamera-0.8.0" \
+  bash install-surface11.sh camera-quality recording
+```
+
+The updater verifies plugin selection and uses the private library only in the
+camera relay. Run the updater with `natural` to return to the distro-based
+camera setup.
 
 For manual recovery, restore the saved `quality.conf` to
 `~/.config/systemd/user/surface11-cameras.service.d/80-surface11-quality.conf`

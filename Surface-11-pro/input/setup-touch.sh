@@ -4,8 +4,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 [[ $EUID -ne 0 ]] || { echo 'Run as the desktop user.' >&2; exit 1; }
 case ${1:-install} in
-  install) sudo pacman -S --needed squeekboard python quickshell base-devel pkgconf wayland libxkbcommon hunspell-en_us ;;
-  --configure-only) ;; # Prepare configuration when package installation is unavailable.
+  install)
+    sudo pacman -S --needed squeekboard python quickshell base-devel pkgconf wayland libxkbcommon hunspell-en_us
+    plugin_action=install ;;
+  --configure-only) plugin_action=local ;; # Prepare configuration when package installation is unavailable.
   status) systemctl --user --no-pager status surface11-touch.service; exit ;;
   *) echo 'Usage: setup-touch.sh [install|status|--configure-only]' >&2; exit 2 ;;
 esac
@@ -22,12 +24,18 @@ install -Dm644 "$SCRIPT_DIR/touch-effects.py" "$HOME/.local/lib/surface11/touch-
 install -Dm644 "$SCRIPT_DIR/touch-effects.qml" "$HOME/.local/lib/surface11/touch-effects.qml"
 install -Dm644 "$SCRIPT_DIR/keyboard/Keyboard.qml" "$HOME/.local/lib/surface11/keyboard/Keyboard.qml"
 bash "$SCRIPT_DIR/keyboard/build.sh" "$HOME/.local/lib/surface11/keyboard/keyboard"
-bash "$SCRIPT_DIR/build-touch-observer.sh" "$HOME/.local/lib/surface11/touch-observer.so"
+bash "$SCRIPT_DIR/update-hyprland-plugins.sh" "$plugin_action" touch-observer "$HOME/.local/lib/surface11/touch-observer.so"
 install -Dm644 "$SCRIPT_DIR/touch.lua" "$config_home/hypr/surface11-touch.lua"
 for file in plugin.json pin.py screenshot.py HomeButton.qml TabletHome.qml TabletHomeSettings.qml \
     TabletOverview.qml TabletMotion.qml TabletLauncher.qml TabletBackdrop.qml TabletLock.qml TabletLockCover.qml TabletPowerMenu.qml WindowThumbnail.qml \
-    TabletGlyph.qml TabletIconButton.qml TabletWidget.qml TabletAppTile.qml; do
+    TabletGlyph.qml TabletIconButton.qml TabletWidget.qml TabletAppTile.qml TabletAppGrid.qml TabletTileDragArea.qml; do
     install -Dm644 "$SCRIPT_DIR/tabletHome/$file" "$config_home/dms/plugins/tabletHome/$file"
+done
+for widget in Weather Wallpaper Media; do
+    plugin="tabletDesktop$widget"
+    for file in plugin.json "$widget.qml"; do
+        install -Dm644 "$SCRIPT_DIR/$plugin/$file" "$config_home/dms/plugins/$plugin/$file"
+    done
 done
 python3 - "$config" <<'PY'
 from pathlib import Path
@@ -35,7 +43,7 @@ import sys
 p = Path(sys.argv[1])
 s = p.read_text()
 line = 'require("surface11-touch")'
-if line not in s:
+if line not in s and 'require(surfaceTouchPath)' not in s:
     p.with_name(p.name + '.before-surface11-touch').write_text(s)
     p.write_text(s + '\n-- Surface touchscreen and desktop input method\n' + line + '\n')
 PY
@@ -92,4 +100,4 @@ if ! command -v squeekboard >/dev/null; then
 fi
 echo 'Touch setup installed. Detach the keyboard and tap a Wayland text field.'
 echo 'Dux lock screen: tap the keyboard button beside the password field.'
-echo 'Tablet Home: enable it once in Dux Settings > Plugins, where you can also configure the app grid.'
+echo 'Tablet Home: enable Tablet Apps in Dux Settings > Plugins. Arrange it in the Dux desktop widget editor.'
