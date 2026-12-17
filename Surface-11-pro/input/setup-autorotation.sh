@@ -16,8 +16,12 @@ esac
 command -v hyprctl >/dev/null || { echo 'Install Hyprland first.' >&2; exit 1; }
 config="$config_home/hypr/hyprland.lua"
 [[ -f $config ]] || { echo "Expected Lua Hyprland configuration: $config" >&2; exit 1; }
-if ! pacman -Q iio-sensor-proxy python coreutils grim quickshell >/dev/null 2>&1; then
-  sudo pacman -S --needed iio-sensor-proxy python coreutils grim quickshell
+if ! dms qs --version >/dev/null 2>&1; then
+  echo 'Install Dux Shell 2.2 with its Qt runtime before setting up Surface auto-rotation.' >&2
+  exit 1
+fi
+if ! pacman -Q iio-sensor-proxy python coreutils grim >/dev/null 2>&1; then
+  sudo pacman -S --needed iio-sensor-proxy python coreutils grim
 fi
 # The Surface SAM HID transport cannot fetch input reports on demand. With the
 # firmware's on-change threshold, stationary sensors time out and supply bogus

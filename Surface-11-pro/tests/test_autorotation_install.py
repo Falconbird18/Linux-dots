@@ -39,7 +39,7 @@ class InstallerTests(unittest.TestCase):
         self.home = Path(self.temp.name)
         self.bin = self.home / 'bin'
         self.bin.mkdir()
-        for name in ('sudo', 'systemctl', 'pacman', 'hyprctl', 'cat', 'uname'):
+        for name in ('sudo', 'systemctl', 'pacman', 'hyprctl', 'dms', 'cat', 'uname'):
             executable = self.bin / name
             executable.write_text(STUB)
             executable.chmod(0o755)
@@ -74,6 +74,7 @@ class InstallerTests(unittest.TestCase):
                    '--subsystem-match=iio', '--attr-match=name=accel_3d']
         proxy = ['sudo', 'systemctl', 'restart', 'iio-sensor-proxy.service']
         daemon = ['systemctl', '--user', 'restart', 'surface11-autorotate.service']
+        self.assertEqual(calls.count(['dms', 'qs', '--version']), 2)
         self.assertEqual(calls.count(rule), 2)
         for before, after in zip((rule, reload_rules, trigger, proxy),
                                  (reload_rules, trigger, proxy, daemon)):

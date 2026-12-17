@@ -147,7 +147,7 @@ class KeyboardStartup(unittest.TestCase):
              patch.object(touch.time, 'sleep', side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 touch.main()
-            start.assert_called_once_with(['qs', '-p', str(Path(touch.__file__).with_name('touch-effects.qml'))])
+            start.assert_called_once_with(['dms', 'qs', '-p', str(Path(touch.__file__).with_name('touch-effects.qml'))])
 
 
 if __name__ == '__main__':

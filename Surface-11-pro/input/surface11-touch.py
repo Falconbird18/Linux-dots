@@ -156,7 +156,7 @@ def main():
             if effects and effects.poll() is not None:
                 effects = None
             if effects is None:
-                effects = subprocess.Popen(['qs', '-p', str(Path(__file__).with_name('touch-effects.qml'))])
+                effects = subprocess.Popen(['dms', 'qs', '-p', str(Path(__file__).with_name('touch-effects.qml'))])
             if child and child.poll() is not None:
                 print(f'{"Dux keyboard" if native else "Squeekboard"} exited: {child.returncode}', flush=True)
                 native_failed |= native
@@ -167,7 +167,7 @@ def main():
                 native = (not native_failed and os.environ.get('SURFACE11_KEYBOARD') != 'squeekboard'
                           and (keyboard_dir / 'keyboard').is_file() and (keyboard_dir / 'Keyboard.qml').is_file())
                 if native:
-                    child = subprocess.Popen(['qs', '-p', str(keyboard_dir / 'Keyboard.qml')])
+                    child = subprocess.Popen(['dms', 'qs', '-p', str(keyboard_dir / 'Keyboard.qml')])
                     print('Tablet: Dux keyboard enabled', flush=True)
                 elif shutil.which('squeekboard'):
                     # Squeekboard honors this setting even outside GNOME/Phosh.

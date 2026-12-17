@@ -5,12 +5,18 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 [[ $EUID -ne 0 ]] || { echo 'Run as the desktop user.' >&2; exit 1; }
 case ${1:-install} in
   install)
-    sudo pacman -S --needed squeekboard python quickshell base-devel pkgconf wayland libxkbcommon hunspell-en_us
     plugin_action=install ;;
   --configure-only) plugin_action=local ;; # Prepare configuration when package installation is unavailable.
   status) systemctl --user --no-pager status surface11-touch.service; exit ;;
   *) echo 'Usage: setup-touch.sh [install|status|--configure-only]' >&2; exit 2 ;;
 esac
+if ! dms qs --version >/dev/null 2>&1; then
+    echo 'Install Dux Shell 2.2 with its Qt runtime before setting up Surface touch.' >&2
+    exit 1
+fi
+if [[ $plugin_action == install ]]; then
+    sudo pacman -S --needed squeekboard python base-devel pkgconf wayland libxkbcommon hunspell-en_us
+fi
 # Preserve existing input layouts, but give a fresh Hyprland session a valid one.
 gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled true
 case $(gsettings get org.gnome.desktop.input-sources sources) in

@@ -106,7 +106,7 @@ def rotation_overlay(panel, previous, target):
             signal.write_text('waiting')
             subprocess.run(['grim', '-o', panel, '-l', '0', str(snapshot)],
                            check=True, capture_output=True, timeout=0.7)
-            overlay = subprocess.Popen(['qs', '-p', str(scene)], env={
+            overlay = subprocess.Popen(['dms', 'qs', '-p', str(scene)], env={
                 **os.environ,
                 'SURFACE_ROTATION_PANEL': panel,
                 'SURFACE_ROTATION_FOLDER': folder,

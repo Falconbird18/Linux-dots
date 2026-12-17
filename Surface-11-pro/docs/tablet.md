@@ -49,7 +49,8 @@ startup. The same one-second hold applies on startup, after a detected suspend,
 and after unlocking.
 
 Only the active internal `eDP-*` panel is rotated. Touchscreen and pen input
-receive the same transform and are bound to that panel. Quickshell animates a
+receive the same transform and are bound to that panel. A helper launched with
+`dms qs` animates a
 temporary frame of the internal display while Hyprland reflows the desktop.
 Rotation still works if the frame or overlay is unavailable. For external
 touchscreens or tablets, use per-device Hyprland rules to set their output and
@@ -98,7 +99,8 @@ The default installer also runs `input/setup-touch.sh`. To apply just these chan
 bash install-surface11.sh touch
 ```
 
-This installs Squeekboard, Quickshell and build tools, enables the session-scoped
+Touch and auto-rotation setup require Dux Shell 2.2 with its Qt runtime.
+Touch setup installs Squeekboard and build tools, enables the session-scoped
 `surface11-touch` service, and maps the built-in touch and pen input to `eDP-1`.
 Auto-rotation continues to manage their transforms. The service checks hardware
 once per second, ignoring keyd virtual devices, power/volume buttons and
@@ -145,8 +147,8 @@ own keyboard button beside the password field.
 
 `input/touch-observer.cpp` is a small local Hyprland plugin. It only forwards
 built-in touchscreen events to a private user-runtime socket; it never grabs raw
-input devices or cancels/modifies Hyprland's touch events. A session-scoped Quickshell
-process draws the rings and recognizes swipes. Applications still receive their
+input devices or cancels/modifies Hyprland's touch events. A session-scoped helper launched
+with `dms qs` draws the rings and recognizes swipes. Applications still receive their
 normal touch stream, including multi-finger input. Locked sessions do not forward
 events or switch workspaces. The built-in **edge** workspace gesture remains
 disabled because it previously broke taps on this Hyprland build.
