@@ -297,6 +297,10 @@ or editor compatibility on every machine.
 
 ### DMS plugins
 
+Dux Shell 2.2 uses the Dux Qt Runtime and retains the `Quickshell` QML imports
+used by the bundled plugins. The Surface touch and autorotation installers
+install Quickshell separately for their standalone `qs` helpers.
+
 Desktop installation restores the pinned revisions of Calculator, Cast, Phone
 Connect (DankKDEConnect), Dux Theme Sync, Quick Capture, and Virtual Keyboard
 from `packages/dms-plugins.lock.json`. Enable the plugins you want in DMS
