@@ -1,0 +1,14 @@
+pkgname=musescore-vst3-host
+pkgver=1
+pkgrel=1
+pkgdesc='Declare VST3 hosting support provided by the official MuseScore Studio build'
+arch=('any')
+url='https://musescore.org/'
+license=('GPL-3.0-only')
+depends=('musescore-bin>=4.6')
+provides=('vst3-host')
+
+package() {
+    # MuseScore supplies the host executable.
+    :
+}

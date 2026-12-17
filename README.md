@@ -23,7 +23,9 @@ On a fully updated Arch installation, run the commands you need as your normal u
 | Install Hyprland, Dux Shell, shared settings and wallpapers | `./install.sh desktop` |
 | Sync dotfiles and wallpapers on an existing desktop | `./install.sh sync` |
 | Install selected app groups | `./install.sh apps everyday productivity` |
+| Install Audacity 4 with its display-scaling launcher and the other Creative apps | `./install.sh apps creative` |
 | Set up Miracast and WayVNC | `./install.sh sharing` |
+| Set up network printing | `./install.sh printing` |
 | Install and enable the keyd layout | `./install.sh keyboard` |
 | Install MuseScore, its audio settings and Dragonfly reverbs | `./install.sh musescore` |
 | Copy only the wallpapers | `./install.sh wallpapers` |
@@ -59,7 +61,7 @@ Each group can be declined independently.
 | MuseScore | Official package-managed MuseScore, Dragonfly VST3 reverbs, Muse Sounds Manager, ALSA/PipeWire bridges |
 | Everyday | Firefox, Chromium, Thunderbird, Discord, VLC, Spotify, Spicetify, FreeTube, Proton Pass and Authenticator |
 | Productivity | LibreOffice, Okular, calculator, calendar, Anki, Zotero, Super Productivity, scanning and printer tools |
-| Creative | GIMP, Inkscape, Krita, Kdenlive, HandBrake, Darktable, Blender, Audacity, LMMS, LilyPond, Scribus, Picard |
+| Creative | GIMP, Inkscape, Krita, Kdenlive, HandBrake, Darktable, Blender, Audacity 4, LMMS, LilyPond, Scribus, Picard |
 | Development | Zed, Neovim, Git tools, Node, pnpm, Yarn, Python tools, Rustup, CMake, Doxygen, Docker, Godot, Android Studio |
 | Gaming | Luanti, Wine, Wine Mono, Winetricks |
 
@@ -87,6 +89,13 @@ architecture-incompatible packages may need manual resolution. Run
 `sudo pacman -Syu` before initial setup; the installer does not refresh databases
 partially or replace your login manager, bootloader, or login shell.
 
+Desktop setup registers the window-resize plugin with a pacman hook. Surface
+touch setup registers its observer with the same hook. After a Hyprland or
+related library upgrade, pacman rebuilds the registered plugins against the
+installed headers. The next Hyprland session loads the rebuilt libraries.
+Configuration-only sync preserves an existing hook-managed plugin. Rerun the
+corresponding setup when you change the plugin's source.
+
 ### Screen sharing
 
 The installer’s screen sharing option installs FluxCast for Roku and other
@@ -105,6 +114,52 @@ Hyprland session. On the client, run
 port 5900. This requires a working SSH login to the Hyprland host. On a host
 where you want to accept SSH connections, start it with
 `sudo systemctl enable --now sshd`. Stop sharing by closing WayVNC.
+
+### Automatic time zone
+
+On a NetworkManager desktop, install the dispatcher hook and run it once for
+the current connection.
+
+```sh
+sudo install -o root -g root -m 0755 scripts/90-auto-timezone /etc/NetworkManager/dispatcher.d/90-auto-timezone
+sudo /etc/NetworkManager/dispatcher.d/90-auto-timezone "" up
+timedatectl status
+```
+
+The hook uses ipapi.co to estimate your time zone from your public IP address
+when connectivity changes. A VPN or a mobile network can report a different
+region. Failed lookups preserve the current time zone. NTP keeps the clock
+synchronized separately.
+
+### Network printing
+
+Run `./install.sh printing` to install and enable CUPS and Avahi. On the
+printer's network, run `lpstat -e` to list visible queues or open Print
+Settings (`system-config-printer`).
+
+If the queue is missing, use the campus IT-provided queue address. For a
+driverless IPP or IPPS queue, add it with:
+
+```sh
+sudo lpadmin -p Campus-BW -E -v '<campus-provided IPP or IPPS URI>' -m everywhere
+lpstat -p Campus-BW
+```
+
+On Grove City College's `GCC` Wi-Fi, PaperCut publishes **GCC Print BW** and
+**GCC Print Color**. Add the queues directly if they do not appear in discovery:
+
+```sh
+sudo lpadmin -p GCC-Print-BW -D 'GCC Print BW' -E \
+    -v 'ipp://papercut.gcc.edu:9163/printers/GCC%20Print%20BW' \
+    -m everywhere -o printer-is-shared=false
+sudo lpadmin -p GCC-Print-Color -D 'GCC Print Color' -E \
+    -v 'ipp://papercut.gcc.edu:9163/printers/GCC%20Print%20Color' \
+    -m everywhere -o printer-is-shared=false
+lpstat -p GCC-Print-BW -p GCC-Print-Color
+```
+
+Campus-managed queues may require a sign-in or a separate print release step.
+If campus IT provides web printing, use the college's portal to submit the job.
 
 ### Spotify Connect on home Wi-Fi
 
@@ -169,6 +224,32 @@ The previous live directory is backed up, and files present only in the live
 directory are carried forward. Review any live edits you want to keep before
 syncing, including local changes to `hyprland.lua`, which is installed by copy.
 
+Each app window shows a centered resize handle just inside its top edge. Click the handle
+with the primary mouse button or hold it with a finger for 650 ms. The handle
+expands and brightens, a rounded app bar rises from behind the window, the window preview shrinks to 75% of its original size,
+and a system bar slides down with **Fullscreen**, **Pin**, and **Maximize**. The
+handle and bars follow the DMS color palette.
+
+Drag the preview onto a button and release to apply it. With the mouse, you can
+drag from the initial press or click first and grab the preview afterward. Pin
+toggles whether a floating window stays visible across workspaces. Drop elsewhere
+after dragging to move the window as floating. Click outside the preview to
+dismiss mouse resize mode, or lift your finger without dragging to dismiss touch
+resize mode. An idle mouse preview closes after five seconds. Dismissing the
+preview animates it back to the window’s original size and layout. The drop
+buttons outline the window’s current state, and **Pinned** shows an unpin icon.
+
+The desktop disables Hyprland group bars and Qt's Wayland window decorations.
+Headers drawn as part of an app's own interface depend on that app's settings.
+
+Hold the mouse pointer or a finger still near a window corner or the center of
+the left or right side for 650 ms to reveal its inset resize handle. Moving before the handle
+appears restarts the hold. Drag with the primary mouse button or with a finger to
+resize the window as floating. Multiple touch contacts can hold different handles.
+Maximized windows also support resizing. The installer
+builds the resize plugin against the installed Hyprland version. After a
+Hyprland upgrade, run `./install.sh sync` and start a new Hyprland session.
+
 To share DMS shell preferences too, put the keys you want to share in
 `.config/dms/config.d/00-shared.json` in the checkout, then run the installer
 and restart DMS. The installer links the `config.d` directory. DMS saves edits
@@ -213,6 +294,49 @@ Registration does not automatically apply reverb to scores. Open Mixer (`F10`),
 select **Dragonfly Hall Reverb** in an Audio FX slot or Aux channel, adjust sends,
 and save the score. Plugin registration alone does not prove audible playback
 or editor compatibility on every machine.
+
+### DMS plugins
+
+Desktop installation restores the pinned revisions of Calculator, Cast, Phone
+Connect (DankKDEConnect), Dux Theme Sync, Quick Capture, and Virtual Keyboard
+from `packages/dms-plugins.lock.json`. Enable the plugins you want in DMS
+Settings → Plugins. The desktop package lists include `cast-helper` from the
+AUR for Cast and `ydotool` from Arch Extra for Virtual Keyboard.
+
+Virtual Keyboard also needs the `ydotoold` daemon and access to
+`/dev/uinput`. With that access configured, start the Arch user service with
+`systemctl --user enable --now ydotool.service`.
+
+### Phone
+
+The setup and desktop installers include the **Phone** DMS plugin. Search for
+**Phone** in the DMS launcher. The launcher enables the plugin on first use.
+
+Open KDE Connect on Android while both devices are on the same network. Select
+the phone in the DMS panel and click **Pair with phone**. Accept the request in
+KDE Connect on Android. Use the same panel to send files, share your clipboard,
+or ring the phone. To send a file from Android, choose KDE Connect from the
+Android share sheet.
+
+Click **Set up mirroring** and on Android open **Developer options → Wireless
+debugging → Pair device with pairing code**. If Phone discovers the pairing
+screen, enter just the six-digit code and click **Pair & mirror**. Otherwise,
+enter the pairing address shown alongside the code. If automatic connection is
+unavailable, Phone asks for the address from the main Wireless debugging
+screen. If the computer is already authorized on Android, click **Already
+paired?** to go straight to that address. A USB cable and USB debugging also
+work.
+
+The mirror slides in from the right and stays visible as you switch workspaces.
+Phone turns off the Android display during mirroring while keeping the session
+active. If Android is locked when you start, unlock it to use your apps.
+Press **Left Alt+Shift+O** in the mirror or use the phone’s power button to
+turn the handset display back on. Click or drag to tap or swipe, type with the
+desktop keyboard, and hold **Ctrl** while dragging to pinch or rotate. The dot
+cursor uses XWayland in the mirror window. Press **Super+Q** while the mirror is
+focused, or click **End mirroring** in Phone, to end the session. If the keyboard
+layout looks wrong, press **Left Alt+K** in the mirror to open Android’s physical
+keyboard settings.
 
 ## Sonora on Arch Linux
 

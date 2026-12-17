@@ -9,6 +9,7 @@ INSTALL_CONFIGS=true
 CONFIGS_ONLY=false
 INSTALL_DESKTOP=true
 INSTALL_SCREEN_SHARING=true
+INSTALL_PRINTING=false
 INSTALL_KEYD=true
 INSTALL_MUSESCORE=true
 INSTALL_MUSESCORE_REVERB=true
@@ -16,12 +17,13 @@ INSTALL_WALLPAPERS=true
 APP_GROUPS=(everyday productivity creative development)
 usage() {
     cat <<'HELP'
-Usage: ./install.sh [setup|desktop|sync|apps GROUP...|sharing|keyboard|musescore|wallpapers] [--dry-run] [--yes]
+Usage: ./install.sh [setup|desktop|sync|apps GROUP...|sharing|printing|keyboard|musescore|wallpapers] [--dry-run] [--yes]
   setup       Guided setup (default); choose components and review
   desktop     Install the desktop, sync shared settings, and copy wallpapers
   sync        Sync shared settings and wallpapers, including MuseScore settings
   apps        Install groups: everyday productivity creative development gaming
   sharing     Install Miracast and WayVNC and configure the Miracast firewall
+  printing    Install and enable CUPS and network printer discovery
   keyboard    Install and enable the keyd layout
   musescore   Install MuseScore, audio settings, and Dragonfly reverbs
   wallpapers  Copy the bundled wallpapers
@@ -48,7 +50,7 @@ if ((${#args[@]})); then
 fi
 case "$SETUP" in
     setup) SETUP=guided ;;
-    guided|desktop|sync|apps|sharing|keyboard|musescore|wallpapers) ;;
+    guided|desktop|sync|apps|sharing|printing|keyboard|musescore|wallpapers) ;;
     *) usage >&2; exit 2 ;;
 esac
 if [[ $SETUP == apps ]]; then
@@ -95,10 +97,18 @@ else
         sync) CONFIGS_ONLY=true INSTALL_CONFIGS=true INSTALL_MUSESCORE=true INSTALL_WALLPAPERS=true ;;
         apps) APP_GROUPS=("${args[@]}") ;;
         sharing) INSTALL_SCREEN_SHARING=true ;;
+        printing) INSTALL_PRINTING=true ;;
         keyboard) INSTALL_KEYD=true ;;
         musescore) INSTALL_MUSESCORE=true INSTALL_MUSESCORE_REVERB=true ;;
         wallpapers) CONFIGS_ONLY=true INSTALL_WALLPAPERS=true ;;
     esac
+fi
+INSTALL_AUDACITY_LAUNCHER=false
+for group in "${APP_GROUPS[@]}"; do
+    if [[ $group == creative ]]; then INSTALL_AUDACITY_LAUNCHER=true; fi
+done
+if $INSTALL_CONFIGS && pacman -Q audacity4-bin >/dev/null 2>&1; then
+    INSTALL_AUDACITY_LAUNCHER=true
 fi
 BACKUP_DIR=
 ACTION=Installing
@@ -209,6 +219,8 @@ install_entry() {
         esac
     fi
     case "$relative" in
+        local/bin/audacity4|local/share/applications/org.audacityteam.Audacity4portable.desktop)
+            $INSTALL_AUDACITY_LAUNCHER || return 0 ;;
         config/hypr/dms)
             if [[ $DISPLAY_SETTINGS == keep && -f $dest/outputs.lua ]]; then
                 outputs=$(realpath -e -- "$dest/outputs.lua")
@@ -263,6 +275,22 @@ if ! $CONFIGS_ONLY; then
     source "$REPO_DIR/scripts/packages.sh"
     install_packages
 fi
+if $INSTALL_DESKTOP; then
+    heading 'Restoring DMS plugins'
+    if $DRY_RUN; then
+        echo 'Would restore DMS plugins from packages/dms-plugins.lock.json.'
+    else
+        dms plugins restore "$REPO_DIR/packages/dms-plugins.lock.json"
+    fi
+fi
+if $INSTALL_PRINTING; then
+    heading 'Setting up network printing'
+    if $DRY_RUN; then
+        echo 'Would enable and start Avahi and CUPS.'
+    else
+        sudo systemctl enable --now avahi-daemon.service cups.service
+    fi
+fi
 if $INSTALL_SCREEN_SHARING; then
     heading 'Setting up Miracast'
     if $DRY_RUN; then
@@ -282,6 +310,15 @@ install_user_files() {
 }
 if $INSTALL_CONFIGS; then
     heading 'Installing configuration'
+    resize_plugin="$CONFIG_HOME/hypr/plugins/window-resize.so"
+    plugin_action=install
+    if $CONFIGS_ONLY; then plugin_action=local; fi
+    if $DRY_RUN; then
+        printf 'Would set up the Hyprland resize plugin at %s\n' "$resize_plugin"
+        if ! $CONFIGS_ONLY; then echo 'Would install its pacman rebuild hook.'; fi
+    else
+        bash "$REPO_DIR/Surface-11-pro/input/update-hyprland-plugins.sh" "$plugin_action" window-resize "$resize_plugin"
+    fi
     install_user_files .config "$CONFIG_HOME"
     for src in "$REPO_DIR"/.local/bin "$REPO_DIR"/.local/share/applications; do
         [[ -d $src ]] || continue
@@ -291,6 +328,11 @@ if $INSTALL_CONFIGS; then
         esac
     done
 else
+    if $INSTALL_AUDACITY_LAUNCHER; then
+        install_user_files .local/bin/audacity4 "$HOME/.local/bin/audacity4"
+        install_user_files .local/share/applications/org.audacityteam.Audacity4portable.desktop \
+            "$DATA_HOME/applications/org.audacityteam.Audacity4portable.desktop"
+    fi
     if $INSTALL_MUSESCORE; then
         install_user_files .config/MuseScore "$CONFIG_HOME/MuseScore"
         install_user_files .local/bin/mscore "$HOME/.local/bin/mscore"
@@ -322,7 +364,7 @@ if $INSTALL_KEYD; then
         echo 'Log out and back in to apply keyd group membership.'
     fi
 fi
-if ! $DRY_RUN && { $INSTALL_CONFIGS || $INSTALL_MUSESCORE || $INSTALL_SCREEN_SHARING; } &&
+if ! $DRY_RUN && { $INSTALL_CONFIGS || $INSTALL_MUSESCORE || $INSTALL_SCREEN_SHARING || $INSTALL_AUDACITY_LAUNCHER; } &&
     command -v update-desktop-database >/dev/null && [[ -d $DATA_HOME/applications ]]; then
     echo 'Updating desktop entry database (10 second limit)...'
     if ! timeout 10s update-desktop-database "$DATA_HOME/applications"; then

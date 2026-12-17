@@ -1,5 +1,6 @@
 # Desktop applications; one Arch package per line.
 hyprland
+json-c
 dux-shell
 kitty
 fish
@@ -27,3 +28,10 @@ breeze-gtk
 otf-monaspace
 otf-monaspace-nerdfonts
 noto-fonts-cjk
+quickshell
+kdeconnect
+android-tools
+android-udev
+scrcpy
+ydotool
+python

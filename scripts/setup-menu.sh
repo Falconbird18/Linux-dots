@@ -81,7 +81,7 @@ configure_setup() {
         printf '  Productivity: LibreOffice, Okular, Anki, Zotero, calendar and scanning tools\n'
         ask_yes_no confirmed 'Install productivity apps?'
         if $confirmed; then APP_GROUPS+=(productivity); fi
-        printf '  Creative: GIMP, Inkscape, Krita, Kdenlive, Blender, Audacity, LMMS and more\n'
+        printf '  Creative: GIMP, Inkscape, Krita, Kdenlive, Blender, Audacity 4, LMMS and more\n'
         ask_yes_no confirmed 'Install creative apps?'
         if $confirmed; then APP_GROUPS+=(creative); fi
         printf '  Development: Zed, Neovim, Node, Python, Rust, Docker, Godot, Android Studio\n'

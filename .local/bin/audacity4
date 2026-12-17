@@ -1,0 +1,38 @@
+#!/usr/bin/env sh
+
+# Supply Qt scaling when Hyprland leaves XWayland windows unscaled.
+if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -z "${QT_SCALE_FACTOR:-}" ]; then
+    if monitor_scale=$(python3 - <<'PY_SCALE'
+import json
+import math
+import subprocess
+import sys
+
+try:
+    option = subprocess.run(
+        ["hyprctl", "-j", "getoption", "xwayland:force_zero_scaling"],
+        capture_output=True, text=True, check=True, timeout=2,
+    )
+    settings = json.loads(option.stdout)
+    if settings.get("bool", settings.get("int")) != 1:
+        sys.exit(1)
+    result = subprocess.run(
+        ["hyprctl", "-j", "monitors"], capture_output=True, text=True,
+        check=True, timeout=2,
+    )
+    monitors = json.loads(result.stdout)
+    monitor = next((monitor for monitor in monitors if monitor.get("focused")), monitors[0])
+    scale = float(monitor["scale"])
+    if not math.isfinite(scale) or scale <= 0:
+        sys.exit(1)
+    print(scale)
+except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
+    sys.exit(1)
+PY_SCALE
+    ); then
+        export QT_SCALE_FACTOR="$monitor_scale"
+        export QT_FONT_DPI="${QT_FONT_DPI:-96}"
+    fi
+fi
+
+exec /usr/bin/audacity4 "$@"

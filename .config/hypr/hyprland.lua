@@ -11,6 +11,7 @@ hl.env("ELECTRON_OZONE_PLATFORM_HINT", "wayland")
 
 -- Native Wayland for GTK/WebKitGTK applications, including Tauri.
 hl.env("GDK_BACKEND", "wayland")
+hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
 
 -- DMS_STARTUP_BEGIN
 hl.on("hyprland.start", function()
@@ -100,11 +101,23 @@ require("dms.binds")
 require("dms.binds-user")
 require("dms.windowrules")
 require("dms.input")
+require("phone")
+
+-- Leave the top edge free even when windows are grouped.
+hl.config({ group = { groupbar = { enabled = false } } })
+
+local configHome = os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")
+local resizePlugin = configHome .. "/hypr/plugins/window-resize.so"
+local resizeLibrary = io.open(resizePlugin, "r")
+if resizeLibrary then
+    resizeLibrary:close()
+    hl.plugin.load(resizePlugin)
+end
 
 -- Surface setup installs this module outside the shared dotfiles.
-local configHome = os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")
-local surfaceTouch = io.open(configHome .. "/hypr/surface11-touch.lua", "r")
+local surfaceTouchPath = configHome .. "/hypr/surface11-touch.lua"
+local surfaceTouch = io.open(surfaceTouchPath, "r")
 if surfaceTouch then
     surfaceTouch:close()
-    require("surface11-touch")
+    require(surfaceTouchPath)
 end

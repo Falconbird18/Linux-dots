@@ -1,0 +1,33 @@
+{
+  "lockfileVersion": 1,
+  "plugins": {
+    "calculator": {
+      "repo": "https://github.com/rochacbruno/DankCalculator",
+      "commit": "de63b2a40b823d6c08fb17dcf772251cf697e1e6"
+    },
+    "cast": {
+      "repo": "https://github.com/Conava/dux-plugins",
+      "path": "Cast",
+      "commit": "d5c70998ff99dd4a5d72bba1e76e03783cc469d3"
+    },
+    "dankKDEConnect": {
+      "repo": "https://github.com/duxlabs-dev/dux-plugins",
+      "path": "DankKDEConnect",
+      "commit": "c74721767a182074f6055915a0fa1a59fcaff176"
+    },
+    "dmsThemeSync": {
+      "repo": "https://github.com/arqueon/dms-theme-sync",
+      "commit": "ade764768a503428c279252e33857efa22e0aa3a"
+    },
+    "quickCapture": {
+      "repo": "https://github.com/hthienloc/dms-plugins",
+      "path": "quickCapture",
+      "commit": "22b602ae75ad8ea321b1ce61f52660d6526f8778"
+    },
+    "virtualKeyboard": {
+      "repo": "https://github.com/sitolam/dms-plugins",
+      "path": "plugins/virtualkeyboard",
+      "commit": "605dbd5f4fad8dc3a8becb19e219ec32000ce4b9"
+    }
+  }
+}

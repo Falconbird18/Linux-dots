@@ -1,2 +1,4 @@
 # Desktop applications; one Arch package per line.
 bibata-cursor-theme-bin
+cast-helper
+doubletake-bin

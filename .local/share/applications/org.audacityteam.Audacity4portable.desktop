@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Audacity 4
+GenericName=Sound Editor
+Comment=Record and edit audio files
+Type=Application
+Icon=audacity4portable
+Exec=sh -c "exec \"\$HOME/.local/bin/audacity4\" \"\$@\"" audacity4 %U
+Terminal=false
+MimeType=application/x-audacity;
+StartupNotify=true
+StartupWMClass=Audacity4
+Categories=AudioVideo;Audio;AudioVideoEditing;

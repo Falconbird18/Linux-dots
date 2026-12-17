@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+open_phone() {
+    [[ $(dms ipc call phone open 2>/dev/null) == ok ]]
+}
+open_phone && exit 0
+
+dms ipc call plugin-scan rescan >/dev/null 2>&1
+dms ipc call plugins enable phone >/dev/null 2>&1
+for ((attempt = 0; attempt < 15; attempt++)); do
+    open_phone && exit 0
+    sleep 0.2
+done
+
+dms ipc call toast errorWith "Phone" "Enable Phone in DMS Settings → Plugins." >/dev/null 2>&1
+exit 1

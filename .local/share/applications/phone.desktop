@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Phone
+Comment=Connect, share files, and mirror your Android phone
+Exec=dots-phone
+Icon=smartphone
+Categories=Utility;
+Terminal=false

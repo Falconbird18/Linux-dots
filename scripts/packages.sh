@@ -17,7 +17,7 @@ install_packages() {
     local -a missing=() PACKAGES=() AUR_PACKAGES=()
     if [[ $SETUP == guided ]]; then PACKAGES+=(git base-devel python curl desktop-file-utils); fi
     if $INSTALL_DESKTOP; then
-        PACKAGES+=(desktop-file-utils)
+        PACKAGES+=(base-devel desktop-file-utils)
         read_package_group desktop
     fi
     if $INSTALL_SCREEN_SHARING; then
@@ -28,9 +28,10 @@ install_packages() {
         PACKAGES+=(pipewire pipewire-alsa pipewire-pulse wireplumber alsa-plugins)
     fi
     if $INSTALL_MUSESCORE; then
-        PACKAGES+=(python desktop-file-utils dragonfly-reverb-vst3 qt6-wayland xorg-xwayland)
+        PACKAGES+=(python desktop-file-utils qt6-wayland xorg-xwayland)
         AUR_PACKAGES+=(musescore-bin muse-sounds-manager-bin)
     fi
+    if $INSTALL_PRINTING; then PACKAGES+=(cups cups-filters avahi system-config-printer); fi
     if $INSTALL_KEYD; then PACKAGES+=(keyd); fi
     for group in "${APP_GROUPS[@]}"; do read_package_group "$group"; done
     if ((${#AUR_PACKAGES[@]})); then
@@ -41,6 +42,9 @@ install_packages() {
     if $DRY_RUN; then
         printf 'Would install Arch packages: %s\n' "${PACKAGES[*]}"
         printf 'Would install missing AUR packages: %s\n' "${AUR_PACKAGES[*]:-none}"
+        if $INSTALL_MUSESCORE_REVERB; then
+            echo 'Would install Dragonfly VST3 reverbs with MuseScore as the VST3 host.'
+        fi
         return
     fi
     command -v pacman >/dev/null || { echo 'Package setup requires Arch Linux.' >&2; exit 1; }
@@ -64,10 +68,18 @@ install_packages() {
         fi
         "$helper" -S --needed --noconfirm "${missing[@]}"
     fi
+    if $INSTALL_MUSESCORE_REVERB; then
+        if ! pacman -Q musescore-vst3-host >/dev/null 2>&1; then
+            local build_dir
+            build_dir=$(mktemp -d)
+            cp -- "$REPO_DIR/packages/musescore-vst3-host/PKGBUILD" "$build_dir/"
+            (cd "$build_dir" && makepkg --install --noconfirm)
+            rm -rf -- "$build_dir"
+        fi
+        sudo pacman -S --needed --noconfirm dragonfly-reverb-vst3
+    fi
     if $INSTALL_DESKTOP || $INSTALL_MUSESCORE; then
         systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service
     fi
     if $INSTALL_DESKTOP; then systemctl --user enable dms.service; fi
-    # Docker and printing apps are installed as clients; their system services
-    # and privileged group memberships are not enabled implicitly.
 }
