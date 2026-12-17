@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+case "${2:-}" in
+    up|vpn-up|vpn-down) ;;
+    connectivity-change) [ "${CONNECTIVITY_STATE:-}" = FULL ] || exit 0 ;;
+    *) exit 0 ;;
+esac
+
+# Preserve the current zone if the lookup fails or returns an invalid zone.
+zone=$(curl -q --fail --silent --show-error --max-time 8 -- https://ipapi.co/timezone) || exit 0
+if ! timedatectl list-timezones | grep -Fxq -- "$zone"; then
+    exit 0
+fi
+
+current=$(timedatectl show --property=Timezone --value)
+if [ "$zone" != "$current" ]; then
+    timedatectl set-timezone "$zone"
+fi
