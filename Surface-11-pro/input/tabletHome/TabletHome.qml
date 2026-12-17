@@ -1607,7 +1607,7 @@ Item {
         screen: root.tabletScreen
         visible: root.hasForegroundApp && !root.panel && !root.editing && !tabletPower.open
         anchors.bottom: true
-        implicitWidth: 208
+        implicitWidth: 288
         implicitHeight: 32
         color: "transparent"
         exclusiveZone: 0
@@ -1616,7 +1616,10 @@ Item {
         WlrLayershell.namespace: "surface11-tablet-navigation"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
-        mask: Region { item: workspaceHandle }
+        mask: Region {
+            Region { item: workspaceHandle }
+            Region { item: keyboardButton }
+        }
 
         Item {
             id: workspaceHandle
@@ -1647,6 +1650,18 @@ Item {
                 opacity: !root.autoHideNavigation || root.navigationVisible ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
             }
+        }
+
+        TabletIconButton {
+            id: keyboardButton
+            anchors.left: workspaceHandle.right
+            anchors.leftMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            width: 36
+            height: 28
+            iconName: "keyboard"
+            Accessible.name: qsTr("Toggle Virtual Keyboard")
+            onClicked: Quickshell.execDetached(["dms", "ipc", "call", "virtualKeyboard", "toggle"])
         }
     }
 

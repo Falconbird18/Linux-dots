@@ -95,59 +95,24 @@ class CursorMode(unittest.TestCase):
             self.assertFalse(touch.set_cursor_mode(False))
 
 
-class KeyboardStartup(unittest.TestCase):
-    def test_native_keyboard_exit_falls_back_to_squeekboard(self):
-        effects, native, fallback = MagicMock(), MagicMock(), MagicMock()
-        effects.poll.return_value = fallback.poll.return_value = None
-        native.poll.return_value = 1
-        with patch.object(touch, 'write_tablet_mode'), \
-             patch.object(touch, 'input_modes', return_value=(True, True)), \
-             patch.object(touch, 'set_dock_autohide', return_value=True), \
-             patch.object(touch, 'set_cursor_mode', return_value=True), \
-             patch.object(touch.Path, 'is_file', return_value=True), \
-             patch.dict(touch.os.environ, {'SURFACE11_KEYBOARD': 'dux'}), \
-             patch.object(touch.shutil, 'which', return_value='/usr/bin/squeekboard'), \
-             patch.object(touch.subprocess, 'Popen', side_effect=[effects, native, fallback]) as start, \
-             patch.object(touch.subprocess, 'run'), \
-             patch.object(touch.time, 'sleep', side_effect=[None, KeyboardInterrupt]):
+class TouchService(unittest.TestCase):
+    def test_only_touch_effects_start_and_cursor_tracks_mode(self):
+        effects = MagicMock()
+        effects.poll.return_value = None
+        with (
+            patch.object(touch, 'write_tablet_mode'),
+            patch.object(touch, 'input_modes', side_effect=[(True, True), (True, True), (False, False)]),
+            patch.object(touch, 'set_dock_autohide', return_value=True),
+            patch.object(touch, 'set_cursor_mode', return_value=True) as cursor,
+            patch.object(touch.subprocess, 'Popen', return_value=effects) as start,
+            patch.object(touch.time, 'sleep', side_effect=[None, None, KeyboardInterrupt]),
+        ):
             with self.assertRaises(KeyboardInterrupt):
                 touch.main()
-        self.assertTrue(start.call_args_list[1].args[0][-1].endswith('/keyboard/Keyboard.qml'))
-        self.assertEqual(start.call_args_list[2].args[0], ['squeekboard'])
-        fallback.terminate.assert_called_once()
-
-    def test_focus_controls_keyboard_and_cursor_tracks_mode(self):
-        keyboard, effects = MagicMock(), MagicMock()
-        keyboard.poll.return_value = effects.poll.return_value = None
-        with patch.object(touch, 'write_tablet_mode'), \
-             patch.object(touch, 'input_modes', side_effect=[(True, True), (True, True), (False, False)]), \
-             patch.object(touch, 'set_dock_autohide', return_value=True), \
-             patch.object(touch, 'set_cursor_mode', return_value=True) as cursor, \
-             patch.object(touch.shutil, 'which', return_value='/usr/bin/squeekboard'), \
-             patch.object(touch.subprocess, 'Popen', side_effect=[effects, keyboard]) as start, \
-             patch.object(touch.subprocess, 'run') as settings, \
-             patch.object(touch.time, 'sleep', side_effect=[None, None, KeyboardInterrupt]):
-            with self.assertRaises(KeyboardInterrupt):
-                touch.main()
-            self.assertEqual(start.call_args_list[1].args[0], ['squeekboard'])
-            self.assertEqual(settings.call_args.args[0][-2:], ['screen-keyboard-enabled', 'true'])
-            # Never force visibility; native text-input activation owns show/hide.
-            self.assertFalse(any('SetVisible' in call.args[0] for call in settings.call_args_list))
-            self.assertEqual([call.args[0] for call in cursor.call_args_list], [True, False, False])
-        keyboard.terminate.assert_called_once()
+        scene = Path(touch.__file__).with_name('touch-effects.qml')
+        start.assert_called_once_with(['dms', 'qs', '-p', str(scene)])
+        self.assertEqual([call.args[0] for call in cursor.call_args_list], [True, False, False])
         effects.terminate.assert_called_once()
-
-    def test_desktop_starts_touch_gestures_without_keyboard(self):
-        with patch.object(touch, 'write_tablet_mode'), \
-             patch.object(touch, 'input_modes', return_value=(False, False)), \
-             patch.object(touch, 'set_dock_autohide', return_value=True), \
-             patch.object(touch, 'set_cursor_mode', return_value=True), \
-             patch.object(touch.shutil, 'which', return_value='/usr/bin/squeekboard'), \
-             patch.object(touch.subprocess, 'Popen') as start, \
-             patch.object(touch.time, 'sleep', side_effect=KeyboardInterrupt):
-            with self.assertRaises(KeyboardInterrupt):
-                touch.main()
-            start.assert_called_once_with(['dms', 'qs', '-p', str(Path(touch.__file__).with_name('touch-effects.qml'))])
 
 
 if __name__ == '__main__':

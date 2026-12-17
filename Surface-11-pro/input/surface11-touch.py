@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Run the desktop input method only when no usable hardware keyboard exists."""
+"""Publish tablet posture and manage touch feedback, cursor visibility, and dock auto-hide."""
 import fcntl
 import os
 from pathlib import Path
 import signal
-import shutil
 import struct
 import subprocess
 import tempfile
@@ -37,7 +36,7 @@ def tablet_switch(root):
 
 
 def input_modes(root=Path('/sys/class/input')):
-    """Return (tablet posture, desktop OSK needed)."""
+    """Return (tablet posture, hide the pointer)."""
     folded = tablet_switch(root)
     cover = False
     external = False
@@ -107,9 +106,6 @@ def stop_process(process):
 
 
 def main():
-    child = None
-    native = False
-    native_failed = False
     effects = None
     stopped = False
     dock_check = 0.0
@@ -120,7 +116,6 @@ def main():
     mode_path = Path(runtime) / f'surface11-tablet-{session}' if runtime and session else None
     refresh_path = Path(runtime) / f'surface11-cursor-{session}' if mode_path else None
     last_refresh = 0
-    keyboard_dir = Path(__file__).with_name('keyboard')
 
     def stop(*_):
         nonlocal stopped
@@ -130,7 +125,7 @@ def main():
     signal.signal(signal.SIGINT, stop)
     try:
         while not stopped:
-            tablet, wanted = input_modes()
+            tablet, hide_cursor = input_modes()
             if tablet != last_tablet and write_tablet_mode(mode_path, tablet):
                 last_tablet = tablet
             if refresh_path:
@@ -144,11 +139,11 @@ def main():
             # Dux may start after this service or restart during the session.
             # Retry failures, and reconcile once a minute after a successful call.
             now = time.monotonic()
-            if wanted != last_mode:
+            if hide_cursor != last_mode:
                 dock_check = 0.0
-                last_mode = wanted
+                last_mode = hide_cursor
             if now >= dock_check:
-                cursor_ok = set_cursor_mode(wanted)
+                cursor_ok = set_cursor_mode(hide_cursor)
                 if set_dock_autohide() and cursor_ok:
                     dock_check = now + 60
                 else:
@@ -157,33 +152,10 @@ def main():
                 effects = None
             if effects is None:
                 effects = subprocess.Popen(['dms', 'qs', '-p', str(Path(__file__).with_name('touch-effects.qml'))])
-            if child and child.poll() is not None:
-                print(f'{"Dux keyboard" if native else "Squeekboard"} exited: {child.returncode}', flush=True)
-                native_failed |= native
-                child = None
-            if not wanted:
-                native_failed = False
-            if wanted and child is None:
-                native = (not native_failed and os.environ.get('SURFACE11_KEYBOARD') != 'squeekboard'
-                          and (keyboard_dir / 'keyboard').is_file() and (keyboard_dir / 'Keyboard.qml').is_file())
-                if native:
-                    child = subprocess.Popen(['dms', 'qs', '-p', str(keyboard_dir / 'Keyboard.qml')])
-                    print('Tablet: Dux keyboard enabled', flush=True)
-                elif shutil.which('squeekboard'):
-                    # Squeekboard honors this setting even outside GNOME/Phosh.
-                    subprocess.run(['gsettings', 'set', 'org.gnome.desktop.a11y.applications',
-                                    'screen-keyboard-enabled', 'true'], check=True)
-                    child = subprocess.Popen(['squeekboard'])
-                    print('Tablet: Squeekboard fallback enabled', flush=True)
-            elif not wanted and child is not None:
-                stop_process(child)
-                child = None
-                print('Hardware keyboard: desktop keyboard disabled', flush=True)
             time.sleep(1)
     finally:
         write_tablet_mode(mode_path, False)
         stop_process(effects)
-        stop_process(child)
         set_cursor_mode(False)
 
 

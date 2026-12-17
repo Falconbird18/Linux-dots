@@ -67,11 +67,6 @@ for helper in \
   input/setup-power-button.sh \
   input/surface11-power-button.py \
   input/surface11-touch.py \
-  input/keyboard/build.sh \
-  input/keyboard/keyboard.c \
-  input/keyboard/Keyboard.qml \
-  input/keyboard/input-method-unstable-v2.xml \
-  input/keyboard/virtual-keyboard-unstable-v1.xml \
   input/tabletHome/plugin.json \
   input/tabletHome/TabletHome.qml \
   input/tabletHome/TabletHomeSettings.qml \

@@ -100,20 +100,17 @@ bash install-surface11.sh touch
 ```
 
 Touch and auto-rotation setup require Dux Shell 2.2 with its Qt runtime.
-Touch setup installs Squeekboard and build tools, enables the session-scoped
-`surface11-touch` service, and maps the built-in touch and pen input to `eDP-1`.
-Auto-rotation continues to manage their transforms. The service checks hardware
-once per second, ignoring keyd virtual devices, power/volume buttons and
-consumer-control interfaces. A usable typing keyboard disables the on-screen keyboard;
-folding the Surface cover also works when the session can query its switch.
+Touch setup installs the Dux Virtual Keyboard plugin and enables the user
+`ydotool.service`. The session-scoped `surface11-touch` service maps the built-in
+touch and pen input to `eDP-1` with Hyprland, while auto-rotation manages their
+transforms. The service checks keyboard availability and cover posture once per
+second to update tablet mode and cursor visibility. The Dux dock auto-hides in
+both modes.
 
-In tablet mode:
-
-- Squeekboard starts hidden and follows native Wayland text-input activation.
-  Tap a text field to show it; leave text entry (tap outside or close the field)
-  to hide it. Pressing Enter while the field retains focus may keep it open.
-- The mouse cursor is hidden. Reconnecting the keyboard restores the cursor
-  and stops the desktop keyboard. The Dux dock auto-hides in both modes.
+Tap the keyboard button beside the tablet navigation handle, press
+**Super+Ctrl+K**, or add **Virtual Keyboard** to the Dux bar. The plugin opens on
+demand and types into the focused app through `ydotool`. Keep using the keyboard
+beside the password field on the Dux lock screen.
 
 With or without a keyboard attached:
 
@@ -136,14 +133,6 @@ With or without a keyboard attached:
   and you can drag apps between the widget and dock. The first tablet session after upgrading adds any missing
   Clock, Weather, Wallpaper, and Media and Battery widgets to the tablet display.
   Your existing widget placements, app pages, and dock pins are retained.
-
-The installer enables Squeekboard's required accessibility setting and sets a US
-layout only if no input layouts exist. It also enables native Wayland IME v3 in
-Chromium/Electron flag files, preserving other flags. Reopen those apps afterward.
-Automatic text-field detection requires client support; XWayland and apps that
-never expose Wayland text-input focus cannot request this keyboard. The old
-forced-show launcher and shortcut are removed. Dux's secure lock screen uses its
-own keyboard button beside the password field.
 
 `input/touch-observer.cpp` is a small local Hyprland plugin. It only forwards
 built-in touchscreen events to a private user-runtime socket; it never grabs raw
@@ -189,9 +178,6 @@ python3 -B -m unittest discover -s tests -p 'test_*.py'
 qmllint -I /usr/lib/qt6/qml input/touch-effects.qml
 ```
 
-On the actual Surface, test text-field entry/exit, ordinary taps, touch rings,
-three-finger swipes, all orientations, keyboard reconnect, and lock/unlock.
-
-References: [Squeekboard](https://world.pages.gitlab.gnome.org/Phosh/squeekboard/),
-[Chromium Wayland input switches](https://chromium.googlesource.com/chromium/src/+/lkgr/ui/ozone/public/ozone_switches.cc),
-and [Hyprland configuration](https://wiki.hypr.land/Configuring/Basics/Variables/).
+On the actual Surface, test the Virtual Keyboard toggle and typing, ordinary
+taps, touch rings, three-finger swipes, screen rotation, keyboard reconnect,
+and lock/unlock.

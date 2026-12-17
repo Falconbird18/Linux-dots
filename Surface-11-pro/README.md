@@ -57,15 +57,10 @@ Swipe sideways to change pages.
 - Tap the **×** on a wiggling app to remove its shortcut from the grid. Tap **Done** to leave edit mode.
   Dux saves changes as you make them.
 
-An external keyboard can be used with the tablet layout. The desktop on-screen
-keyboard still follows physical keyboard availability. The Dux-themed Qt Quick
-keyboard appears in apps that support Wayland text input. It offers offline
-English completions from the installed Hunspell dictionary and suppresses
-suggestions in password and sensitive fields. Squeekboard is the automatic
-fallback if the new keyboard cannot start. The Dux lock screen uses its own
-keyboard. To opt out of the new desktop keyboard, set
-`Environment=SURFACE11_KEYBOARD=squeekboard` in a user service override for
-`surface11-touch.service`.
+Tap the keyboard icon beside the tablet navigation handle or press
+**Super+Ctrl+K** to toggle the Dux **Virtual Keyboard** plugin. You can also add
+its button to the Dux bar. The plugin opens on demand and uses `ydotool` to type
+into the focused app. The Dux lock screen has its own keyboard button.
 
 The transparent tablet status strip shows the time on the left. Tap the
 Wi-Fi, Bluetooth, and volume indicators on the right to open Quick Settings.
