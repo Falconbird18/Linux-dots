@@ -4,11 +4,16 @@ set -euo pipefail
 repo_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 manifest=$repo_dir/packages.conf
 dry_run=false
-usage() { echo 'Usage: ./reload-packages.sh [--dry-run] [--config FILE]'; }
+force=false
+usage() {
+    echo 'Usage: ./reload-packages.sh [--dry-run] [--force] [--config FILE]'
+    echo '  --force    Refresh repository databases and include a full system upgrade.'
+}
 
 while (($#)); do
     case "$1" in
         --dry-run) dry_run=true ;;
+        --force) force=true ;;
         --config)
             if (($# < 2)); then usage >&2; exit 2; fi
             manifest=$2
@@ -75,7 +80,9 @@ while read -r kind name remote ref extra || [[ -n $kind ]]; do
             if [[ $name =~ ^(user|system)$ && $remote =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ &&
                   $ref =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_]*/[a-zA-Z0-9_.-]+)?$ &&
                   $ref != -* && -z $extra ]]; then
-                flatpaks+=("$name $remote $ref")
+                if ! flatpak info "--$name" "$ref" >/dev/null 2>&1; then
+                    flatpaks+=("$name $remote $ref")
+                fi
                 continue
             fi ;;
     esac
@@ -86,8 +93,36 @@ done < "$manifest"
 if $wants_dragonfly && ! $wants_local_vst3_host && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then
     native+=(dragonfly-reverb-vst3)
 fi
+printf 'Package changes requested by %s\n' "$manifest"
+if $force; then
+    echo '  Refresh repository databases and upgrade the whole system. Review pacman’s transaction before confirming.'
+fi
 if ((${#native[@]})); then
-    run sudo pacman -S --needed -- "${native[@]}"
+    printf '  Install repository package %s\n' "${native[@]}"
+fi
+if $wants_dragonfly && $wants_local_vst3_host && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then
+    echo '  Install repository package dragonfly-reverb-vst3 after its MuseScore provider.'
+fi
+if ((${#foreign[@]})); then
+    printf '  Install foreign package %s\n' "${foreign[@]}"
+fi
+if ((${#flatpaks[@]})); then
+    printf '  Install Flatpak %s\n' "${flatpaks[@]}"
+fi
+if ! $force && ((${#native[@]} + ${#foreign[@]} + ${#flatpaks[@]} == 0)) &&
+    { ! $wants_dragonfly || [[ ${installed[dragonfly-reverb-vst3]+present} ]]; }; then
+    echo '  All requested packages are already installed.'
+fi
+
+pacman_operation=-S
+if $force; then pacman_operation=-Syyu; fi
+if $force || ((${#native[@]})); then
+    if ! run sudo pacman "$pacman_operation" --needed -- "${native[@]}"; then
+        if ! $force; then
+            echo 'If pacman reported a version conflict, retry the same command with --force to include a full system upgrade.' >&2
+        fi
+        exit 1
+    fi
 fi
 
 failed=0

@@ -70,6 +70,15 @@ Optional dependencies you want should have their own entries. From the repo root
 ./reload-packages.sh
 ```
 
+Reload lists the packages and Flatpaks it will request before making changes.
+Pacman shows the resolved transaction, including upgrades or replacements, for
+confirmation. If an install fails with a dependency version conflict, retry
+with `./install.sh sync --force` or `./reload-packages.sh --force`. Force mode
+refreshes the repository databases and requests the missing packages alongside a
+full system upgrade. Pacman still checks dependencies and asks for confirmation.
+Add `--dry-run` to preview the requested changes without refreshing databases
+or installing anything.
+
 Reload installs missing entries and can be rerun. Removing a line removes it
 from the desired package list. Reload does not uninstall existing packages or
 pin versions. On a second Arch-based computer, review the Surface-specific

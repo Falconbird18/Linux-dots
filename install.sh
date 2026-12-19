@@ -3,6 +3,7 @@ set -euo pipefail
 shopt -s dotglob nullglob
 REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 DRY_RUN=false
+FORCE_PACKAGES=false
 ACCEPT_DEFAULTS=false
 SETUP=guided
 INSTALL_CONFIGS=true
@@ -17,7 +18,7 @@ INSTALL_WALLPAPERS=true
 APP_GROUPS=()
 usage() {
     cat <<'HELP'
-Usage: ./install.sh [setup|desktop|sync|configs|apps GROUP...|sharing|printing|keyboard|musescore|wallpapers] [--dry-run] [--yes]
+Usage: ./install.sh [setup|desktop|sync|configs|apps GROUP...|sharing|printing|keyboard|musescore|wallpapers] [--dry-run] [--yes] [--force]
   setup       Choose full setup, package sync, or configuration sync (default)
   desktop     Install the desktop, sync shared settings, and copy wallpapers
   sync        Install missing packages from packages.conf
@@ -29,6 +30,7 @@ Usage: ./install.sh [setup|desktop|sync|configs|apps GROUP...|sharing|printing|k
   musescore   Install MuseScore, audio settings, and Dragonfly reverbs
   wallpapers  Copy the bundled wallpapers
   --dry-run   Preview changes
+  --force     Refresh repositories and upgrade the system during package reload
   --yes       Accept detected settings and suggested defaults in guided setup
   --help      Show help
 
@@ -39,6 +41,7 @@ args=()
 for arg in "$@"; do
     case "$arg" in
         --dry-run) DRY_RUN=true ;;
+        --force) FORCE_PACKAGES=true ;;
         --yes) ACCEPT_DEFAULTS=true ;;
         --help|-h) usage; exit 0 ;;
         -*) printf 'Unknown option: %s\n' "$arg" >&2; usage >&2; exit 2 ;;
@@ -72,6 +75,7 @@ if [[ $EUID == 0 && $DRY_RUN == false ]]; then
 fi
 PACKAGE_RELOAD=("$REPO_DIR/reload-packages.sh")
 if $DRY_RUN; then PACKAGE_RELOAD+=(--dry-run); fi
+if $FORCE_PACKAGES; then PACKAGE_RELOAD+=(--force); fi
 if [[ $SETUP == sync ]]; then
     exec "${PACKAGE_RELOAD[@]}"
 fi
@@ -281,8 +285,11 @@ if $INSTALL_MUSESCORE && ! $DRY_RUN && { pgrep -x mscore >/dev/null || pgrep -x 
     echo 'Quit MuseScore before installing or syncing its audio settings.' >&2
     exit 1
 fi
+if $FORCE_PACKAGES && [[ $SETUP != guided ]]; then
+    echo '--force is available for full setup and package sync.' >&2
+    exit 2
+fi
 if ! $CONFIGS_ONLY; then
-    source "$REPO_DIR/scripts/packages.sh"
     if [[ $SETUP == guided ]]; then
         heading 'Syncing packages from packages.conf'
         "${PACKAGE_RELOAD[@]}"
@@ -292,6 +299,7 @@ if ! $CONFIGS_ONLY; then
             fi
         fi
     else
+        source "$REPO_DIR/scripts/packages.sh"
         install_packages
     fi
 fi
