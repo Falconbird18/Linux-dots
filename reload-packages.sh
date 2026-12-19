@@ -5,14 +5,18 @@ repo_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 manifest=$repo_dir/packages.conf
 dry_run=false
 force=false
+check=false
 usage() {
-    echo 'Usage: ./reload-packages.sh [--dry-run] [--force] [--config FILE]'
+    echo 'Usage: ./reload-packages.sh [--dry-run | --check] [--force] [--config FILE]'
+    echo 'Sync packages and remove unlisted explicit packages and Flatpak apps.'
+    echo '  --check    Verify the installed selections without making changes.'
     echo '  --force    Upgrade the system with pacman dependency checks disabled.'
 }
 
 while (($#)); do
     case "$1" in
         --dry-run) dry_run=true ;;
+        --check) check=true ;;
         --force) force=true ;;
         --config)
             if (($# < 2)); then usage >&2; exit 2; fi
@@ -50,7 +54,8 @@ declare -A installed=()
 while read -r package; do
     if [[ -n $package ]]; then installed[$package]=1; fi
 done <<< "$installed_packages"
-declare -a native=() foreign=() flatpaks=()
+declare -A desired_packages=()
+declare -a native=() foreign=() flatpaks=() desired_flatpaks=()
 wants_local_vst3_host=false
 wants_dragonfly=false
 line_number=0
@@ -61,11 +66,13 @@ while read -r kind name remote ref extra || [[ -n $kind ]]; do
         repo|endeavouros|foreign)
             if [[ $name =~ ^[a-zA-Z0-9@_+.][a-zA-Z0-9@_+.-]*$ && -z $remote ]]; then
                 if [[ $kind == endeavouros ]]; then
-                    if [[ $os_id == endeavouros && ! ${installed[$name]+present} ]]; then
-                        native+=("endeavouros/$name")
+                    if [[ $os_id == endeavouros ]]; then
+                        desired_packages[$name]=1
+                        if [[ ! ${installed[$name]+present} ]]; then native+=("endeavouros/$name"); fi
                     fi
                     continue
                 fi
+                desired_packages[$name]=1
                 if [[ $kind == foreign && $name == musescore-vst3-host ]]; then
                     wants_local_vst3_host=true
                 fi
@@ -80,6 +87,7 @@ while read -r kind name remote ref extra || [[ -n $kind ]]; do
             if [[ $name =~ ^(user|system)$ && $remote =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ &&
                   $ref =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_]*/[a-zA-Z0-9_.-]+)?$ &&
                   $ref != -* && -z $extra ]]; then
+                desired_flatpaks+=("$name $ref")
                 if ! flatpak info "--$name" "$ref" >/dev/null 2>&1; then
                     flatpaks+=("$name $remote $ref")
                 fi
@@ -90,6 +98,104 @@ while read -r kind name remote ref extra || [[ -n $kind ]]; do
     exit 2
 done < "$manifest"
 
+# Recompute the removal plan after installing, so new dependencies are protected.
+plan_removals() {
+    local phase=$1 explicit package entry scope ref full_ref apps
+    local -a candidates=()
+    local -A keep_flatpaks=() explicit_names=()
+    package_removals=()
+    mark_explicit=()
+    mark_dependency=()
+    user_flatpak_removals=()
+    system_flatpak_removals=()
+
+    if [[ $phase == apply ]] && ((${#desired_packages[@]})); then
+        if ! pacman -Qq -- "${!desired_packages[@]}" >/dev/null; then
+            echo 'Some manifest packages are missing. No removals were attempted.' >&2
+            return 1
+        fi
+    fi
+    explicit=$(pacman -Qeq)
+    while read -r package; do
+        if [[ -z $package ]]; then continue; fi
+        explicit_names[$package]=1
+        if [[ ! ${desired_packages[$package]+present} ]]; then
+            candidates+=("$package")
+        fi
+    done <<< "$explicit"
+    for package in "${!desired_packages[@]}"; do
+        if [[ ! ${explicit_names[$package]+present} ]] &&
+            { [[ $phase != preview ]] || [[ ${installed[$package]+present} ]]; }; then
+            mark_explicit+=("$package")
+        fi
+    done
+    if ((${#candidates[@]})); then
+        mark_dependency=("${candidates[@]}")
+    fi
+    if ((${#candidates[@]})); then
+        # -Ru excludes targets required by installed packages outside the transaction.
+        local removable
+        removable=$(pacman -Ru --print --print-format '%n' -- "${candidates[@]}")
+        if [[ -n $removable ]]; then
+            mapfile -t package_removals <<< "$removable"
+            local -A removable_names=()
+            for package in "${package_removals[@]}"; do removable_names[$package]=1; done
+            mark_dependency=()
+            for package in "${candidates[@]}"; do
+                if [[ ! ${removable_names[$package]+present} ]]; then mark_dependency+=("$package"); fi
+            done
+        fi
+    fi
+
+    if ! command -v flatpak >/dev/null; then
+        if [[ $phase == apply ]] && ((${#desired_flatpaks[@]})); then
+            echo 'Flatpak is unavailable. The manifest’s apps could not be verified.' >&2
+            return 1
+        fi
+        return 0
+    fi
+    for entry in "${desired_flatpaks[@]}"; do
+        read -r scope ref <<< "$entry"
+        if full_ref=$(flatpak info "--$scope" --show-ref "$ref" 2>/dev/null); then
+            keep_flatpaks["$scope $full_ref"]=1
+        elif [[ $phase == apply ]]; then
+            printf 'Missing Flatpak %s (%s). No removals were attempted.\n' "$ref" "$scope" >&2
+            return 1
+        fi
+    done
+    for scope in user system; do
+        apps=$(flatpak list "--$scope" --app --columns=ref)
+        while read -r ref; do
+            if [[ -n $ref && ! ${keep_flatpaks["$scope app/$ref"]+present} ]]; then
+                if [[ $scope == user ]]; then
+                    user_flatpak_removals+=("app/$ref")
+                else
+                    system_flatpak_removals+=("app/$ref")
+                fi
+            fi
+        done <<< "$apps"
+    done
+}
+
+declare -a package_removals=() user_flatpak_removals=() system_flatpak_removals=()
+declare -a mark_explicit=() mark_dependency=()
+
+verify_selections() {
+    plan_removals apply
+    if ((${#package_removals[@]} + ${#user_flatpak_removals[@]} + ${#system_flatpak_removals[@]} +
+         ${#mark_explicit[@]} + ${#mark_dependency[@]})); then
+        echo 'Installed explicitly selected packages or Flatpak apps differ from the manifest.' >&2
+        return 1
+    fi
+    echo 'Explicit pacman packages and Flatpak apps match the manifest for this distribution.'
+}
+
+if $check; then
+    verify_selections
+    exit
+fi
+
+plan_removals preview
 if $wants_dragonfly && ! $wants_local_vst3_host && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then
     native+=(dragonfly-reverb-vst3)
 fi
@@ -109,6 +215,21 @@ if ((${#foreign[@]})); then
 fi
 if ((${#flatpaks[@]})); then
     printf '  Install Flatpak %s\n' "${flatpaks[@]}"
+fi
+if ((${#package_removals[@]})); then
+    printf '  Removal candidate (pacman): %s\n' "${package_removals[@]}"
+fi
+if ((${#mark_explicit[@]})); then
+    printf '  Mark as explicitly installed: %s\n' "${mark_explicit[@]}"
+fi
+if ((${#mark_dependency[@]})); then
+    printf '  Keep as a required dependency: %s\n' "${mark_dependency[@]}"
+fi
+if ((${#user_flatpak_removals[@]})); then
+    printf '  Removal candidate (user Flatpak): %s\n' "${user_flatpak_removals[@]}"
+fi
+if ((${#system_flatpak_removals[@]})); then
+    printf '  Removal candidate (system Flatpak): %s\n' "${system_flatpak_removals[@]}"
 fi
 if ! $force && ((${#native[@]} + ${#foreign[@]} + ${#flatpaks[@]} == 0)) &&
     { ! $wants_dragonfly || [[ ${installed[dragonfly-reverb-vst3]+present} ]]; }; then
@@ -184,5 +305,32 @@ done
 
 if ((failed)); then
     echo 'Some entries could not be installed. Check the errors above and rerun after resolving them.' >&2
+    exit "$failed"
 fi
-exit "$failed"
+if $dry_run; then exit 0; fi
+
+plan_removals apply
+if ((${#package_removals[@]})); then
+    sudo pacman -Ru -- "${package_removals[@]}"
+fi
+if ((${#user_flatpak_removals[@]})); then
+    flatpak uninstall --user -- "${user_flatpak_removals[@]}"
+fi
+if ((${#system_flatpak_removals[@]})); then
+    flatpak uninstall --system -- "${system_flatpak_removals[@]}"
+fi
+
+# A cancelled package-manager confirmation can return success. Recheck before
+# changing install reasons, so a declined removal stays visible on the next run.
+plan_removals apply
+if ((${#package_removals[@]} + ${#user_flatpak_removals[@]} + ${#system_flatpak_removals[@]})); then
+    echo 'Some unlisted packages or Flatpak apps remain. Rerun sync to review them.' >&2
+    exit 1
+fi
+if ((${#mark_explicit[@]})); then
+    sudo pacman -D --asexplicit -- "${mark_explicit[@]}"
+fi
+if ((${#mark_dependency[@]})); then
+    sudo pacman -D --asdeps -- "${mark_dependency[@]}"
+fi
+verify_selections

@@ -80,18 +80,34 @@ Pacman still asks for confirmation. Review removals carefully because packages
 can be left without dependencies they need. Add `--dry-run` to preview the requested changes without refreshing databases
 or installing anything.
 
-Reload installs missing entries and can be rerun. Removing a line removes it
-from the desired package list. Reload does not uninstall existing packages or
-pin versions. On a second Arch-based computer, review the Surface-specific
-drivers and firmware, and use `--config FILE` with a machine-specific copy if
-needed. Enable the pacman repositories that supply your chosen packages and
-fully update the system before installing them.
+Reload reconciles installed software with the manifest. After installation
+succeeds, it removes unlisted explicitly installed pacman packages and unlisted
+Flatpak apps. Pacman retains packages required by remaining software, and
+reload keeps dependency-installed pacman packages and Flatpak runtimes.
+Reload marks manifest packages as explicitly installed and marks unlisted
+packages that must stay as dependencies. Removals are previewed and then
+recalculated against the updated system. Pacman checks removal dependencies
+even in force mode.
+
+The same manifest produces the same shared explicitly installed packages and
+Flatpak apps on both computers. EndeavourOS-only entries apply only there.
+Package versions, installed dependencies, and runtimes can differ. Reload
+verifies the resulting selections and reports a mismatch if a removal was
+declined. Run `./reload-packages.sh --check` on each computer to verify its
+selections without changing anything.
+
+Review the removal preview on each computer before applying it. List any
+machine-specific bootloader, kernel, or other packages you want to keep. Use
+`./reload-packages.sh --config FILE` for a machine-specific manifest. Enable
+the pacman repositories that supply your chosen packages and fully update the
+system before installing them.
 
 Use `repo NAME` for packages shared between computers. Use `endeavouros NAME`
 for packages from the EndeavourOS repository, such as `endeavouros eos-hooks`.
 Reload reads the distribution ID from `os-release` and skips these entries on
 Arch and other distributions. On Arch, set up yay or paru separately if you
-want to install the manifest's foreign packages.
+want to install the manifest's foreign packages. Add `foreign yay` or
+`foreign paru` to your Arch manifest to keep that helper across reloads.
 
 Use `foreign NAME` for a package outside the configured pacman repositories.
 Reload handles Sonora

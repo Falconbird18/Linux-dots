@@ -21,7 +21,7 @@ usage() {
 Usage: ./install.sh [setup|desktop|sync|configs|apps GROUP...|sharing|printing|keyboard|musescore|wallpapers] [--dry-run] [--yes] [--force]
   setup       Choose full setup, package sync, or configuration sync (default)
   desktop     Install the desktop, sync shared settings, and copy wallpapers
-  sync        Install missing packages from packages.conf
+  sync        Reconcile installed packages with packages.conf
   configs     Sync shared settings and wallpapers, including MuseScore settings
   apps        Install groups: everyday productivity creative development gaming
   sharing     Install Miracast and WayVNC and configure the Miracast firewall
