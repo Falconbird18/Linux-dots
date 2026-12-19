@@ -10,6 +10,7 @@ Button {
     readonly property alias iconBadge: badge
 
     property var app
+    property bool allowEmptyInput: false
     property bool emptyTarget: false
     property bool selected: false
     property bool compact: false
@@ -17,10 +18,31 @@ Button {
     property bool displaced: false
     property bool wiggle: false
     property bool showRemove: false
+    property bool removeFromDock: false
     signal removeRequested
     property int wigglePhase: 0
     property real slideX: 0
     property real slideY: 0
+
+    function pulseMinimize() {
+        minimizePulse.restart();
+    }
+
+    SequentialAnimation {
+        id: minimizePulse
+        NumberAnimation {
+            target: badge
+            property: "minimizeScale"
+            from: 1; to: 1.16; duration: 95
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: badge
+            property: "minimizeScale"
+            to: 1; duration: 220
+            easing.type: Easing.OutBack
+        }
+    }
 
     function slideFrom(x, y) {
         settle.stop();
@@ -45,10 +67,10 @@ Button {
     rightInset: 0
     topInset: 0
     bottomInset: 0
-    enabled: (!!app || emptyTarget) && !dimmed
+    enabled: (!!app || emptyTarget || allowEmptyInput) && !dimmed
     opacity: displaced ? 0.22 : dimmed ? 0.48 : 1
     Behavior on opacity { NumberAnimation { duration: 130 } }
-    Accessible.name: app?.name ?? qsTr("Empty slot")
+    Accessible.name: app?.name ?? qsTr("Add app to this slot")
 
     background: Item {}
 
@@ -56,12 +78,13 @@ Button {
         visible: tile.showRemove
         z: 5
         x: Math.max(0, (tile.width - badge.width) / 2 - width / 3)
-        y: Math.max(0, (tile.height - badge.height) / 2 - 10 - height / 3)
+        y: Math.max(0, (tile.height - badge.height) / 2 + badge.anchors.verticalCenterOffset - height / 3)
         width: Math.min(40, tile.width * 0.55, tile.height * 0.55)
         height: width
         emphasized: true
         iconName: "close"
-        Accessible.name: qsTr("Remove %1 from home").arg(tile.text)
+        Accessible.name: tile.removeFromDock ? qsTr("Remove %1 from dock").arg(tile.text)
+            : qsTr("Remove %1 from home").arg(tile.text)
         onClicked: tile.removeRequested()
     }
 
@@ -82,8 +105,10 @@ Button {
                                             : Theme.withAlpha(Theme.surfaceContainer, 0.54)
             border.width: tile.selected || !tile.app ? 2 : 0
             border.color: Theme.outline
-            scale: tile.down ? 0.92 : 1
-            Behavior on scale { NumberAnimation { duration: 185; easing.type: Easing.OutCubic } }
+            property real minimizeScale: 1
+            property real pressScale: tile.down ? 0.92 : 1
+            scale: pressScale * minimizeScale
+            Behavior on pressScale { NumberAnimation { duration: 185; easing.type: Easing.OutCubic } }
             Behavior on color { ColorAnimation { duration: 130 } }
 
             SequentialAnimation on rotation {

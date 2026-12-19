@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Hyprland._SurfaceExtensions
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Widgets
@@ -35,7 +36,6 @@ PanelWindow {
     property rect companionStart
     property real companionStartOpacity: 0
     property real dragTarget: 0
-    property real dragCover: 0
     property real dragHandoff: 0
     readonly property real dragProgress: dragTarget * dragHandoff
     property real settleFromCover: 0
@@ -43,7 +43,7 @@ PanelWindow {
     property rect settleTarget
     property real settleProgress: 0
     property real settleFromOpacity: 0
-    property real minimizeCoverOpacity: 1
+    property bool minimizeStarted: false
 
     readonly property real workspaceStripHeight: height / 3
     property real workspaceReveal: 0
@@ -618,18 +618,17 @@ PanelWindow {
         overviewStart = home.windowGeometry(home.overviewWindow);
         overviewMotion.restart();
     }
-    readonly property bool flightReady: !!overviewPreview.item?.hasContent && taskBackdrop.status !== Image.Loading
+    readonly property bool flightReady: !!overviewPreview.item?.hasContent
     onFlightReadyChanged: {
-        if (flightReady && flightPhase === "drag" && dragCover === 0 && !dragEntrance.running) {
+        if (flightReady && flightPhase === "drag" && dragHandoff === 0 && !dragEntrance.running) {
             overviewStart = home.windowGeometry(home.overviewWindow);
             dragEntrance.start();
         }
         startOpenMotion();
     }
-    readonly property real flightCover: flightPhase === "drag" ? dragCover
+    readonly property real flightCover: flightPhase === "drag" ? dragProgress
         : flightPhase === "return" ? settleFromCover * (1 - settleProgress)
-        : flightPhase === "overview" || flightPhase === "minimize"
-            ? settleFromCover + (1 - settleFromCover) * settleProgress : 1
+        : flightPhase === "overview" ? settleFromCover + (1 - settleFromCover) * settleProgress : 1
     readonly property real overviewOpacity: flightPhase === "drag" ? 0
         : flightPhase === "overview" ? settleFromOpacity + (1 - settleFromOpacity) * settleProgress
         : flightPhase ? settleFromOpacity * (1 - settleProgress) : 1
@@ -656,7 +655,6 @@ PanelWindow {
             overviewStart = home.windowGeometry(window);
             dragTarget = 0;
             dragHandoff = 0;
-            dragCover = 0;
             flightPhase = "drag";
             home.overviewWindow = window;
             home.panel = "overview";
@@ -687,12 +685,17 @@ PanelWindow {
         settleFromOpacity = overviewOpacity;
         settleProgress = 0;
         settleTarget = overviewStart;
-        if (phase === "minimize") {
-            const target = home.homePosition(home.overviewWindow);
-            settleTarget = tabletPanel.iconWindowBounds(overviewStart, target, 46);
-        }
+        if (phase === "minimize")
+            home.revealMinimizeTarget(home.overviewWindow);
         flightPhase = phase;
-        overviewMotion.restart();
+        if (phase === "minimize") {
+            home.prepareMinimizeHandoff(home.overviewWindow, () => {
+                minimizeStarted = true;
+                overviewMotion.restart();
+            });
+        } else {
+            overviewMotion.restart();
+        }
     }
 
     function iconWindowBounds(window, center, size) {
@@ -703,12 +706,12 @@ PanelWindow {
     }
 
     function clearFlight() {
+        if (flightPhase === "minimize")
+            home.finishMinimizeHandoff();
+        minimizeStarted = false;
         dragEntrance.stop();
         overviewMotion.stop();
         openDeadline.stop();
-        minimizeHandoff.stop();
-        minimizeCoverFade.stop();
-        minimizeCoverOpacity = 1;
         home.overviewWindow = null;
         overviewCard = null;
         companionWindow = null;
@@ -878,27 +881,32 @@ PanelWindow {
         }
     }
 
-    Item {
-        anchors.fill: parent
-        visible: tabletPanel.taskMode
-        // Fade over the live window before moving its captured preview.
-        opacity: tabletPanel.flightPhase === "drag" || tabletPanel.flightPhase === "overview"
-            ? (tabletPanel.flightReady ? tabletPanel.flightCover : 0)
-            : tabletPanel.flightPhase === "open" ? 1
-            : tabletPanel.flightPhase === "minimize" ? tabletPanel.flightCover * tabletPanel.minimizeCoverOpacity
-            : tabletPanel.flightPhase === "return" ? tabletPanel.flightCover
-            : panelContent.sheetOpacity
+    // Fade the compositor surface so the live border and the bar crossfade with the blur.
+    property PanelWindow overviewBackdrop: PanelWindow {
+        screen: home.tabletScreen
+        visible: tabletPanel.visible && tabletPanel.taskMode && !tabletPanel.minimizeStarted
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        color: Theme.withAlpha(Theme.surface, 0.38)
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "surface11-tablet-overview-backdrop"
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        mask: Region {}
 
-        Rectangle {
-            anchors.fill: parent
-            visible: tabletPanel.flightPhase === "open"
-            color: Theme.surface
-        }
-
-        TabletBackdrop {
-            id: taskBackdrop
-            anchors.fill: parent
-            wallpaper: tabletPanel.home.wallpaper
+        HyprlandWindow.opacity: {
+            switch (tabletPanel.flightPhase) {
+            case "minimize":
+                return tabletPanel.settleFromCover;
+            case "drag":
+            case "return":
+            case "overview":
+                return tabletPanel.flightReady ? tabletPanel.flightCover : 0;
+            case "open":
+                const fade = Math.max(0, (tabletPanel.settleProgress - 0.35) / 0.65);
+                return 1 - fade * fade * (3 - 2 * fade);
+            default:
+                return panelContent.sheetOpacity;
+            }
         }
     }
 
@@ -1499,6 +1507,8 @@ PanelWindow {
                 if (tabletPanel.flightPhase === "drag")
                     return tabletPanel.centeredBounds(origin, tabletPanel.dragProgress);
                 const t = tabletPanel.settleProgress;
+                if (tabletPanel.flightPhase === "minimize")
+                    return tabletPanel.settleStart;
                 if (tabletPanel.flightPhase === "open") {
                     const center = tabletPanel.centeredBounds(origin, 0.58);
                     return tabletPanel.mixRect(tabletPanel.mixRect(destination(), center, t),
@@ -1524,7 +1534,7 @@ PanelWindow {
             }
             readonly property real companionOpacity: {
                 if (tabletPanel.flightPhase === "drag")
-                    return tabletPanel.dragHandoff;
+                    return tabletPanel.dragProgress;
                 const target = tabletPanel.flightPhase === "overview" && tabletPanel.companionCard ? 1 : 0;
                 return tabletPanel.companionStartOpacity + (target - tabletPanel.companionStartOpacity)
                     * tabletPanel.settleProgress;
@@ -1558,9 +1568,7 @@ PanelWindow {
                 window: home.overviewWindow
                 color: "transparent"
                 crop: true
-                opacity: !tabletPanel.flightReady ? 0.001
-                    : Math.max(0.001, tabletPanel.flightCover * (tabletPanel.flightPhase === "minimize"
-                        ? 1 - Math.pow(tabletPanel.settleProgress, 5) : 1))
+                opacity: tabletPanel.flightReady ? 1 : 0.001
                 x: flight.bounds.x
                 y: flight.bounds.y
                 width: flight.bounds.width
@@ -1569,6 +1577,16 @@ PanelWindow {
                     : tabletPanel.flightPhase === "open" ? 1 - tabletPanel.settleProgress
                     : tabletPanel.dragProgress + ((tabletPanel.flightPhase === "overview" ? 1 : 0)
                         - tabletPanel.dragProgress) * tabletPanel.settleProgress)
+            }
+
+            TabletMinimizeEffect {
+                anchors.fill: parent
+                visible: tabletPanel.flightPhase === "minimize"
+                preview: flightThumbnail
+                destination: home.minimizeBadge(home.overviewWindow)
+                progress: tabletPanel.settleProgress
+                onArrived: home.minimizeTile(home.overviewWindow)?.pulseMinimize()
+                onFinished: home.dismissPanel()
             }
         }
     }
@@ -1669,47 +1687,13 @@ PanelWindow {
         onTriggered: home.dismissPanel()
     }
 
-    Timer {
-        id: minimizeHandoff
-        interval: 350
-        onTriggered: minimizeCoverFade.start()
-    }
-
     NumberAnimation {
-        id: minimizeCoverFade
-        target: tabletPanel
-        property: "minimizeCoverOpacity"
-        from: 1; to: 0; duration: 135
-        easing.type: Easing.OutCubic
-        onFinished: home.dismissPanel()
-    }
-
-    Connections {
-        target: home.overviewWindow
-        function onWorkspaceChanged() {
-            if (minimizeHandoff.running && home.overviewWindow && home.isHidden(home.overviewWindow)) {
-                minimizeHandoff.interval = 34;
-                minimizeHandoff.restart();
-            }
-        }
-    }
-
-    SequentialAnimation {
         id: dragEntrance
-        NumberAnimation {
-            target: tabletPanel
-            property: "dragCover"
-            to: 1
-            duration: 48
-            easing.type: Easing.InOutQuad
-        }
-        NumberAnimation {
-            target: tabletPanel
-            property: "dragHandoff"
-            to: 1
-            duration: 90
-            easing.type: Easing.OutCubic
-        }
+        target: tabletPanel
+        property: "dragHandoff"
+        to: 1
+        duration: 90
+        easing.type: Easing.OutCubic
     }
 
     TabletMotion {
@@ -1723,13 +1707,9 @@ PanelWindow {
         deliberate: tabletPanel.flightPhase === "minimize"
         onFinished: {
             const phase = tabletPanel.flightPhase;
-            if (phase === "minimize" && home.overviewWindow) {
-                minimizeHandoff.interval = 350;
-                minimizeHandoff.start();
-                home.hideWindow(home.overviewWindow);
-            } else if (phase === "overview") {
+            if (phase === "overview") {
                 tabletPanel.clearFlight();
-            } else {
+            } else if (phase !== "minimize") {
                 home.dismissPanel();
             }
         }

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 
 MouseArea {
     id: pointer
@@ -11,21 +12,38 @@ MouseArea {
     signal tapped
     property bool held: false
     property bool suppressTap: false
-    pressAndHoldInterval: 340
-    preventStealing: held
+    property bool mouseDrag: false
+    property point pressPoint
 
-    onPressed: {
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    pressAndHoldInterval: 340
+    preventStealing: held || mouseDrag
+
+    function startDrag(mouse) {
+        suppressTap = true;
+        if (!app) {
+            controller.startEditing();
+            return;
+        }
+        const touch = mouse.source !== Qt.MouseEventNotSynthesized;
+        const grab = touch ? Qt.point(mouse.x, mouse.y) : pressPoint;
+        held = controller.beginDrag(source, index, app, pointer, grab.x, grab.y, touch);
+    }
+
+    onPressed: mouse => {
         held = false;
         suppressTap = false;
+        pressPoint = Qt.point(mouse.x, mouse.y);
+        mouseDrag = mouse.button === Qt.LeftButton && mouse.source === Qt.MouseEventNotSynthesized
+            && controller.editing && !!app;
     }
     onPressAndHold: mouse => {
-        if (!app)
-            return;
-        held = true;
-        suppressTap = true;
-        controller.beginDrag(source, index, app, pointer, mouse.x, mouse.y);
+        if (mouse.button === Qt.LeftButton && (app || !controller.editing))
+            startDrag(mouse);
     }
     onPositionChanged: mouse => {
+        if (!held && mouseDrag && Math.hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) >= 8)
+            startDrag(mouse);
         if (held)
             controller.updateDrag(pointer, mouse.x, mouse.y);
     }
@@ -35,15 +53,32 @@ MouseArea {
             held = false;
             Qt.callLater(controller.finishDrag, true);
         }
+        mouseDrag = false;
     }
-    onClicked: {
-        if (!suppressTap)
+    onClicked: mouse => {
+        if (mouse.button === Qt.RightButton && !controller.editing) {
+            menuLoader.active = true;
+            (menuLoader.item as Menu)?.popup();
+        } else if (mouse.button === Qt.LeftButton && !suppressTap)
             tapped();
     }
     onCanceled: {
         const wasHeld = held;
         held = false;
+        mouseDrag = false;
         if (wasHeld)
             controller.finishDrag(false);
     }
+
+    Loader {
+        id: menuLoader
+        active: false
+        sourceComponent: Menu {
+            MenuItem {
+                text: qsTr("Edit home screen")
+                onTriggered: pointer.controller.startEditing()
+            }
+        }
+    }
+
 }

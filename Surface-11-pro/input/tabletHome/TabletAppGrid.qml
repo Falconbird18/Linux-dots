@@ -66,20 +66,53 @@ DesktopPluginComponent {
 
     function dropSlot(position) {
         const grid = activeGrid;
+        if (pages.contentItem.moving || (tabletView && pages.currentIndex !== controller.homePage))
+            return -1;
         if (!grid || !showGrid)
             return -1;
-        const local = grid.mapFromGlobal(position.x, position.y);
+        const local = mapOutputTo(grid, position);
         if (!grid.contains(local))
             return -1;
         const index = Math.floor(local.y / grid.cellHeight) * grid.columns + Math.floor(local.x / grid.cellWidth);
         return index < controller.pageSize ? pages.currentIndex * controller.pageSize + index : -1;
     }
 
+    function outputOrigin() {
+        // DMS positions the widget surface with layer-shell margins. Qt's global
+        // mapping can omit those margins on Wayland.
+        const geometry = parent?.geometry;
+        if (geometry)
+            return Qt.point(geometry.widgetX, geometry.widgetY);
+        const corner = mapToGlobal(0, 0);
+        return Qt.point(corner.x - (controller.monitor?.x ?? 0), corner.y - (controller.monitor?.y ?? 0));
+    }
+
+    function mapOutputTo(item, position) {
+        const origin = outputOrigin();
+        return item.mapFromItem(root, position.x - origin.x, position.y - origin.y);
+    }
+
+    function mapToOutput(item, x, y) {
+        const origin = outputOrigin();
+        const local = item.mapToItem(root, x, y);
+        return Qt.point(origin.x + local.x, origin.y + local.y);
+    }
+
+    function pageAt(position) {
+        if (!pageDots.visible)
+            return -1;
+        const local = mapOutputTo(pageDots, position);
+        const dot = pageDots.childAt(local.x, local.y);
+        return dot?.index ?? -1;
+    }
+
     function pageDirection(position) {
-        const local = mapFromGlobal(position.x, position.y);
-        if (local.y < 0 || local.y > height || local.x < -32 || local.x > width + 32)
+        if (!screen)
             return 0;
-        return local.x < 24 ? -1 : local.x > width - 24 ? 1 : 0;
+        const { x, y } = position;
+        if (x < 0 || x > screen.width || y < 0 || y > screen.height)
+            return 0;
+        return x < 30 ? -1 : x > screen.width - 30 ? 1 : 0;
     }
 
     function prepareEditExit(index) {
@@ -97,6 +130,15 @@ DesktopPluginComponent {
             pages.contentItem.positionViewAtIndex(pages.currentIndex, ListView.Beginning);
         }
         exitingEdit = false;
+    }
+
+    function showPageImmediately(index) {
+        if (index < 0 || index >= pages.count || index === pages.currentIndex)
+            return;
+        controller.homePage = index;
+        pages.contentItem.cancelFlick();
+        pages.contentItem.forceLayout();
+        pages.contentItem.positionViewAtIndex(index, ListView.Beginning);
     }
 
     function syncPage() {
@@ -129,6 +171,13 @@ DesktopPluginComponent {
                 when: root.exitingEdit
             }
 
+            Connections {
+                target: pages.contentItem
+                function onMovingChanged() {
+                    if (!pages.contentItem.moving && root.controller?.dragSource)
+                        root.controller.updateDropTarget();
+                }
+            }
             onCountChanged: Qt.callLater(root.syncPage)
             onCurrentIndexChanged: {
                 if (!root.exitingEdit && root.tabletView && currentIndex >= 0 && currentIndex < count)
@@ -181,6 +230,7 @@ DesktopPluginComponent {
                                     height: grid.cellHeight
                                     compact: height < 52
                                     app: root.controller?.byId[root.controller.displaySlots[slot]] ?? null
+                                    allowEmptyInput: root.tabletView
                                     emptyTarget: root.editingApps || (root.tabletView && !!root.controller?.dragSource)
                                     selected: root.tabletView && (root.controller?.selected === slot
                                         || root.controller?.dragHomeTarget === slot)
@@ -200,7 +250,7 @@ DesktopPluginComponent {
                                                 (Math.floor(previous / grid.columns) - Math.floor(index / grid.columns)) * height);
                                         }
                                     }
-                                    onRemoveRequested: root.controller?.removeSlot(slot)
+                                    onRemoveRequested: root.controller?.removeApp("home", slot)
                                     onClicked: root.controller?.tapSlot(slot, tile)
 
                                     TabletTileDragArea {
@@ -226,6 +276,7 @@ DesktopPluginComponent {
             Layout.preferredHeight: 34
 
             RowLayout {
+                id: pageDots
                 anchors.centerIn: parent
                 visible: pages.count > 1
                 spacing: 0
@@ -243,7 +294,8 @@ DesktopPluginComponent {
                             width: pages.currentIndex === pageButton.index ? 20 : 8
                             height: 8
                             radius: height / 2
-                            color: pages.currentIndex === pageButton.index ? Theme.primary : Theme.withAlpha(Theme.surfaceText, 0.62)
+                            color: (pages.currentIndex === pageButton.index
+                                || root.controller?.dragPage === pageButton.index) ? Theme.primary : Theme.withAlpha(Theme.surfaceText, 0.62)
                             Behavior on width {
                                 enabled: !root.exitingEdit
                                 NumberAnimation { duration: 180; easing.type: Easing.OutCubic }

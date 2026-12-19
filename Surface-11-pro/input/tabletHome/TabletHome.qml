@@ -31,6 +31,10 @@ Item {
     property bool editing: false
     property bool gridOptionsOpen: false
     property bool library: false
+    property int pickerSlot: -1
+    property int pickerPage: 0
+    property var removedApp: null
+    property int dragPage: -1
     property string panel: ""
     property bool workspaceMode: false
     property var hiddenOrigins: ({})
@@ -49,15 +53,41 @@ Item {
     property int dragHomeTarget: -1
     property int dragDockTarget: -1
     property point dragPosition: Qt.point(0, 0)
+    property point dragOffset
+    property size dragSize
+    property bool dragCompact
+    readonly property var handoffAddresses: [...new Set([overviewWindow, minimizingWindow, restoringWindow]
+        .map(window => window?.address).filter(Boolean))]
+    property var taggedHandoffAddresses: []
+
+    onHandoffAddressesChanged: {
+        for (const address of taggedHandoffAddresses) {
+            if (!handoffAddresses.includes(address))
+                tagPreviewHandoff(address, "-");
+        }
+        for (const address of handoffAddresses) {
+            if (!taggedHandoffAddresses.includes(address))
+                tagPreviewHandoff(address, "+");
+        }
+        taggedHandoffAddresses = handoffAddresses;
+    }
+
+    function tagPreviewHandoff(address, operation) {
+        const selector = HyprlandService.windowSelector(address);
+        Hyprland.dispatch(`hl.dsp.window.tag({ window = ${HyprlandService.luaString(selector)}, tag = "${operation}surface11-preview-handoff" })`);
+    }
     property var appGrid: null
     readonly property var homeGrid: appGrid?.activeGrid ?? null
     property int homePage: 0
     property var previousDragSlots: []
+    property var previousDragDockApps: []
     property var minimizingWindow: null
     property var minimizeImage: null
     property rect minimizeStart
-    property point minimizeTarget
     property bool minimizeAnimating: false
+    property var minimizeHandoffWindow: null
+    property var minimizeHandoffReady: null
+    property int minimizeHandoffFrames: 0
     property var restoringWindow: null
     property rect restoreIcon
     property rect restoreEnd
@@ -66,8 +96,10 @@ Item {
     property real unlockHomeScale: homeEntranceScale
     property bool usingDuxLockFallback: false
 
-    property int gridColumns: boundedGridCount(pluginService?.loadPluginData(pluginId, "gridColumns", 6), 2, 10, 6)
-    property int gridRows: boundedGridCount(pluginService?.loadPluginData(pluginId, "gridRows", 2), 1, 6, 2)
+    readonly property int gridColumns: boundedGridCount(homeLayout?.columns
+        ?? pluginService?.loadPluginData(pluginId, "gridColumns", 6), 2, 10, 6)
+    readonly property int gridRows: boundedGridCount(homeLayout?.rows
+        ?? pluginService?.loadPluginData(pluginId, "gridRows", 2), 1, 6, 2)
     readonly property int pageSize: gridColumns * gridRows
     readonly property int dockLimit: 6
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR")
@@ -157,16 +189,17 @@ Item {
         return [...new Set([...legacyFavorites.filter(id => byId[id]), ...defaults])];
     }
 
-    property var savedSlots: pluginService?.loadPluginData(pluginId, "homeSlots", null) ?? null
-    property var savedPins: pluginService?.loadPluginData(pluginId, "dockPins", null) ?? null
+    property var homeLayout: pluginService?.loadPluginData(pluginId, "homeLayout", null) ?? null
+    readonly property var savedSlots: homeLayout?.slots ?? pluginService?.loadPluginData(pluginId, "homeSlots", null)
+    readonly property var savedPins: homeLayout?.pins ?? pluginService?.loadPluginData(pluginId, "dockPins", null)
     readonly property var slots: savedSlots ?? suggestedApps.slice(0, 12)
     readonly property var pins: savedPins ?? defaultPins
     readonly property var dockApps: pins.map(id => byId[id]).filter(Boolean)
     readonly property var dragApp: byId[dragId] ?? null
-    readonly property var displaySlots: dragSource !== "" && dragHomeTarget >= 0
-        ? insertSlot(slots, dragId, dragHomeTarget) : slots
-    readonly property var displayDockApps: dragSource === "home" && dragDockTarget >= 0
-        ? insertPin(pins, dragId, dragDockTarget).map(id => byId[id]).filter(Boolean) : dockApps
+    property var dragPreview: null
+    readonly property var displaySlots: dragPreview?.slots ?? slots
+    readonly property var displayDockApps: dragPreview
+        ? dragPreview.pins.map(id => byId[id]).filter(Boolean) : dockApps
     readonly property var selectedApp: byId[selectedPin || slots[selected]] ?? null
     readonly property int pageCount: Math.max(1, Math.ceil(slots.length / pageSize))
     readonly property int editablePages: pageCount + ((editing || dragSource !== "") && slots.length > 0 ? 1 : 0)
@@ -191,15 +224,13 @@ Item {
     function resizeAppGrid(columns, rows) {
         const nextColumns = boundedGridCount(columns, 2, 10, gridColumns);
         const nextRows = boundedGridCount(rows, 1, 6, gridRows);
-        if (!pluginService || (nextColumns === gridColumns && nextRows === gridRows))
+        if (dragSource || (nextColumns === gridColumns && nextRows === gridRows))
             return;
-        finishDrag(false);
         const firstSlot = homePage * pageSize;
-        if (nextColumns !== gridColumns && pluginService.savePluginData(pluginId, "gridColumns", nextColumns))
-            gridColumns = nextColumns;
-        if (nextRows !== gridRows && pluginService.savePluginData(pluginId, "gridRows", nextRows))
-            gridRows = nextRows;
-        homePage = Math.min(editablePages - 1, Math.floor(firstSlot / pageSize));
+        selected = -1;
+        selectedPin = "";
+        if (saveLayout(slots, pins, nextColumns, nextRows))
+            homePage = Math.min(editablePages - 1, Math.floor(firstSlot / pageSize));
     }
 
     function startEditing() {
@@ -208,6 +239,7 @@ Item {
         selected = -1;
         selectedPin = "";
         editing = true;
+        editFocus.forceActiveFocus();
     }
 
     Connections {
@@ -394,50 +426,106 @@ Item {
         return windowApp(window)?.name || window?.title || window?.wayland?.appId || qsTr("Window");
     }
 
-    function insertSlot(list, id, target) {
-        const next = list.slice();
-        const source = next.indexOf(id);
-        if (source === target)
-            return next;
-        if (source >= 0)
-            next.splice(source, 1);
-        while (next.length < target)
+    function putInSlot(next, index, id) {
+        while (next.length <= index)
             next.push(null);
-        if (next[target] === null)
-            next[target] = id;
-        else
-            next.splice(target, 0, id);
-        return next;
+        next[index] = id;
     }
 
-    function insertPin(list, id, target) {
-        const next = list.filter(pin => byId[pin] && pin !== id);
-        if (next.length >= dockLimit)
-            next.splice(Math.min(target, next.length - 1), 1, id);
-        else
-            next.splice(Math.min(target, next.length), 0, id);
-        return next;
-    }
-
-    function beginDrag(source, index, app, item, x, y) {
-        if (!app || DesktopWidgetRegistry.editing)
+    function moveToSlot(next, id, target, source) {
+        if (source === target)
             return;
+        if (source >= 0)
+            next[source] = null;
+        if (next[target]) {
+            const start = Math.floor(target / pageSize) * pageSize;
+            const end = start + pageSize;
+            let gap = -1;
+            if (source >= start && source < end) {
+                gap = target;
+                const step = Math.sign(source - target);
+                while (next[gap])
+                    gap += step;
+            } else {
+                for (let index = start; index < end; index++) {
+                    if (!next[index] && (gap < 0 || Math.abs(index - target) < Math.abs(gap - target)))
+                        gap = index;
+                }
+            }
+            if (gap < 0) {
+                if (source >= 0)
+                    next[source] = next[target];
+                else
+                    next.push(next[target]);
+            } else {
+                const step = Math.sign(target - gap);
+                while (gap !== target) {
+                    putInSlot(next, gap, next[gap + step]);
+                    gap += step;
+                }
+            }
+        }
+        putInSlot(next, target, id);
+    }
+
+    function previewDrop(homeTarget, dockTarget) {
+        const next = slots.slice();
+        let dock = pins.slice();
+        const source = dragSource === "home" ? dragIndex : next.indexOf(dragId);
+        if (dockTarget >= 0) {
+            dock = dockApps.map(app => app.id).filter(id => id !== dragId);
+            const index = Math.min(dockTarget, dock.length);
+            const displaced = dock.splice(index, dock.length >= dockLimit ? 1 : 0, dragId)[0];
+            if (dragSource === "home")
+                next[dragIndex] = displaced && !next.includes(displaced) ? displaced : null;
+        } else if (homeTarget >= 0) {
+            moveToSlot(next, dragId, homeTarget, source);
+            if (dragSource === "dock")
+                dock = dock.filter(id => id !== dragId);
+        }
+        return { slots: next, pins: dock };
+    }
+
+    function dragPointOnOutput(source, item, x, y) {
+        if (source === "home")
+            return appGrid.mapToOutput(item, x, y);
+        const local = item.mapToItem(desktop.contentItem, x, y);
+        return Qt.point(desktop.outputOrigin.x + local.x, desktop.outputOrigin.y + local.y);
+    }
+
+    function beginDrag(source, index, app, item, x, y, touch) {
+        if (!app || dragSource || (source === "home" && !appGrid) || DesktopWidgetRegistry.editing)
+            return false;
+        const tile = item.parent;
+        const pointer = dragPointOnOutput(source, item, x, y);
+        const badge = tile.iconBadge;
+        const grab = touch ? badge.mapToItem(tile, badge.width / 2, badge.height / 2)
+            : item.mapToItem(tile, x, y);
+        const size = Qt.size(tile.width, tile.height);
+        const compact = tile.compact;
         if (!editing)
             startEditing();
         if (!editing)
-            return;
+            return false;
+        dragPosition = pointer;
+        dragOffset = grab;
+        dragSize = size;
+        dragCompact = compact;
         dragSource = source;
         dragIndex = index;
         dragId = app.id;
         selected = -1;
         selectedPin = "";
-        updateDrag(item, x, y);
+        return true;
     }
 
     function updateDrag(item, x, y) {
         if (dragSource === "")
             return;
-        dragPosition = item.mapToGlobal(x, y);
+        const position = dragPointOnOutput(dragSource, item, x, y);
+        if (position.x === dragPosition.x && position.y === dragPosition.y)
+            return;
+        dragPosition = position;
         updateDropTarget();
     }
 
@@ -445,45 +533,48 @@ Item {
         if (!dragSource)
             return;
         const dockTarget = homeDock.visible ? homeDock.dropIndex(dragPosition) : -1;
-        const homeTarget = dockTarget < 0 ? (appGrid?.dropSlot(dragPosition) ?? -1) : -1;
+        const dot = dockTarget < 0 ? (appGrid?.pageAt(dragPosition) ?? -1) : -1;
+        const direction = appGrid?.pageDirection(dragPosition) ?? 0;
+        const edgePage = homePage + direction;
+        dragPage = dot >= 0 ? dot : dockTarget < 0 && direction !== 0 ? edgePage : -1;
+        if (dragPage === homePage || dragPage >= editablePages)
+            dragPage = -1;
+        const homeTarget = dockTarget < 0 && dot < 0 ? (appGrid?.dropSlot(dragPosition) ?? -1) : -1;
         if (homeTarget === dragHomeTarget && dockTarget === dragDockTarget)
             return;
         previousDragSlots = displaySlots;
+        previousDragDockApps = displayDockApps;
         dragHomeTarget = homeTarget;
         dragDockTarget = dockTarget;
+        dragPreview = homeTarget >= 0 || dockTarget >= 0 ? previewDrop(homeTarget, dockTarget) : null;
     }
 
     function finishDrag(commit) {
-        const source = dragSource;
-        const appId = dragId;
-        const dockTarget = dragDockTarget;
-        const homeTarget = dragHomeTarget;
-        // Repeater delegates can be destroyed synchronously when the model changes.
-        // End the gesture before changing either model.
+        const preview = dragPreview;
+        const target = dragHomeTarget;
         dragSource = "";
         dragId = "";
-        dragIndex = dragHomeTarget = dragDockTarget = -1;
+        dragIndex = dragHomeTarget = dragDockTarget = dragPage = -1;
+        dragPreview = null;
         previousDragSlots = [];
-        if (!commit || !source || !available)
-            return;
-        if (dockTarget >= 0) {
-            savePins(insertPin(pins, appId, dockTarget));
-        } else if (homeTarget >= 0) {
-            if (saveSlots(insertSlot(slots, appId, homeTarget)) && source === "dock")
-                savePins(pins.filter(id => id !== appId));
-            homePage = Math.min(pageCount - 1, Math.floor(homeTarget / pageSize));
-        }
+        previousDragDockApps = [];
+        if (commit && preview && available && saveLayout(preview.slots, preview.pins) && target >= 0)
+            homePage = Math.floor(target / pageSize);
     }
 
     Timer {
-        readonly property int direction: root.appGrid?.pageDirection(root.dragPosition) ?? 0
-        running: root.dragSource !== "" && root.dragDockTarget < 0 && direction !== 0
-        repeat: true
-        interval: 570
+        id: dragDwell
+        interval: 550
         onTriggered: {
-            root.homePage = Math.max(0, Math.min(root.editablePages - 1, root.homePage + direction));
+            root.appGrid?.showPageImmediately(root.dragPage);
             Qt.callLater(root.updateDropTarget);
         }
+    }
+
+    onDragPageChanged: {
+        dragDwell.stop();
+        if (dragPage >= 0)
+            dragDwell.restart();
     }
 
     function applyPreset() {
@@ -499,14 +590,11 @@ Item {
                 next.push(null);
             next.push(...previous);
         }
-        saveSlots(next);
         const preferred = installed(["zen", "sonora"]);
         const remaining = [...new Set([...(savedPins ?? []), ...defaultPins])]
             .filter(id => byId[id] && !preferred.includes(id));
         const nextPins = [...preferred, ...remaining].slice(0, dockLimit);
-        if (pluginService.savePluginData(pluginId, "dockPins", nextPins))
-            savedPins = nextPins;
-        return "Preset applied";
+        return saveLayout(next, nextPins) ? "Preset applied" : "Could not save preset";
     }
 
     function workspaceSelector(workspace) {
@@ -757,6 +845,9 @@ Item {
     }
 
     Component.onDestruction: {
+        finishMinimizeHandoff();
+        for (const address of taggedHandoffAddresses)
+            tagPreviewHandoff(address, "-");
         syncDesktopChrome(true);
     }
 
@@ -782,18 +873,32 @@ Item {
     function minimizeWindow(window) {
         if (minimizingWindow)
             return;
-        minimizeTarget = homePosition(window);
+        revealMinimizeTarget(window);
         minimizeStart = windowGeometry(window);
         minimizingWindow = window;
         minimizeDeadline.restart();
     }
 
+    function revealMinimizeTarget(window) {
+        const id = windowApp(window)?.id;
+        const slot = slots.indexOf(id);
+        if (!homeDock.pinItem(id) && appGrid?.showGrid && slot >= 0)
+            appGrid.showPageImmediately(Math.floor(slot / pageSize));
+    }
+
+    function minimizeTile(window) {
+        const id = windowApp(window)?.id;
+        const slot = slots.indexOf(id) - homePage * pageSize;
+        return homeDock.pinItem(id) ?? (appGrid?.showGrid && slot >= 0 && slot < pageSize
+            ? homeGrid?.tileAt(slot) : null);
+    }
+
+    function minimizeBadge(window) {
+        return minimizeTile(window)?.iconBadge ?? homeDock.drawerButton;
+    }
+
     function homePosition(window) {
-        const app = windowApp(window);
-        const destination = homeDock.pinItem(app?.id);
-        const slot = slots.indexOf(app?.id) - homePage * pageSize;
-        const tile = destination ?? (slot >= 0 && slot < pageSize ? homeGrid?.tileAt(slot) : null);
-        const target = tile?.iconBadge ?? homeDock;
+        const target = minimizeTile(window)?.iconBadge ?? homeDock;
         const center = target.mapToGlobal(target.width / 2, target.height / 2);
         return Qt.point(center.x - (monitor?.x ?? 0), center.y - (monitor?.y ?? 0));
     }
@@ -823,9 +928,57 @@ Item {
         restoringWindow = null;
     }
 
-    function hideWindow(window) {
-        hiddenOrigins[window.address] = workspaceSelector(window.workspace);
-        HyprlandService.moveToWorkspace(hiddenWorkspace, window.address, false);
+    function setMinimizeNoAnimation(window, value) {
+        const selector = HyprlandService.luaString(HyprlandService.windowSelector(window.address));
+        Hyprland.dispatch(`hl.dsp.window.set_prop({ window = ${selector}, prop = "no_anim", value = "${value}" })`);
+    }
+
+    function prepareMinimizeHandoff(window, ready) {
+        minimizeHandoffWindow = window;
+        minimizeHandoffReady = ready;
+        minimizeHandoffFrames = 2;
+        setMinimizeNoAnimation(window, "1");
+    }
+
+    function finishMinimizeHandoff() {
+        if (minimizeHandoffWindow)
+            setMinimizeNoAnimation(minimizeHandoffWindow, "unset");
+        minimizeMoveDeadline.stop();
+        minimizeHandoffWindow = null;
+        minimizeHandoffReady = null;
+        minimizeHandoffFrames = 0;
+    }
+
+    FrameAnimation {
+        running: root.minimizeHandoffFrames > 0
+        onTriggered: {
+            if (--root.minimizeHandoffFrames > 0)
+                return;
+            const window = root.minimizeHandoffWindow;
+            // Give DMS a frame to submit the frozen preview before moving the live window.
+            minimizeMoveDeadline.start();
+            if (window) {
+                root.hiddenOrigins[window.address] = root.workspaceSelector(window.workspace);
+                HyprlandService.moveToWorkspace(root.hiddenWorkspace, window.address, false);
+            }
+        }
+    }
+
+    Connections {
+        target: root.minimizeHandoffWindow
+
+        function onWorkspaceChanged() {
+            if (minimizeMoveDeadline.running && root.isHidden(root.minimizeHandoffWindow)) {
+                minimizeMoveDeadline.stop();
+                root.minimizeHandoffReady();
+            }
+        }
+    }
+
+    Timer {
+        id: minimizeMoveDeadline
+        interval: 100
+        onTriggered: root.minimizeHandoffReady()
     }
 
     function windowGeometry(window) {
@@ -842,9 +995,9 @@ Item {
         if (!available || !window || minimizeAnimating)
             return;
         minimizeDeadline.stop();
-        hideWindow(window);
+        minimizePreview.progress = 0;
         minimizeAnimating = true;
-        minimizeMotion.restart();
+        prepareMinimizeHandoff(window, () => minimizeMotion.restart());
     }
 
     Timer {
@@ -1103,12 +1256,14 @@ Item {
         }
     }
 
-    function saveSlots(next) {
-        while (next.length && !next[next.length - 1])
-            next.pop();
-        if (!pluginService?.savePluginData(pluginId, "homeSlots", next))
+    function saveLayout(nextSlots, nextPins, columns = gridColumns, rows = gridRows) {
+        const trimmed = nextSlots.slice();
+        while (trimmed.length && !trimmed[trimmed.length - 1])
+            trimmed.pop();
+        const next = { slots: trimmed, pins: nextPins, columns: columns, rows: rows };
+        if (!pluginService?.savePluginData(pluginId, "homeLayout", next))
             return false;
-        savedSlots = next;
+        homeLayout = next;
         return true;
     }
 
@@ -1119,68 +1274,110 @@ Item {
             return;
         }
         selectedPin = "";
-        if (selected < 0 || selected === index) {
-            selected = selected === index || !app ? -1 : index;
-            return;
+        if (!app) {
+            openLibrary(index);
+        } else if (selected >= 0 && selected !== index && slots[selected]) {
+            const next = slots.slice();
+            next[index] = next[selected];
+            next[selected] = app.id;
+            if (saveLayout(next, pins))
+                selected = -1;
+        } else {
+            selected = selected === index ? -1 : index;
         }
-        const next = slots.slice();
-        while (next.length <= index)
-            next.push(null);
-        next[index] = next[selected];
-        next[selected] = slots[index] ?? null;
-        saveSlots(next);
+    }
+
+    function openLibrary(slot = -1) {
+        if (!editing || dragSource)
+            return;
         selected = -1;
+        selectedPin = "";
+        gridOptionsOpen = false;
+        pickerPage = homePage;
+        pickerSlot = slot;
+        library = true;
+        search.forceActiveFocus();
     }
 
     function addApp(app) {
         if (slots.includes(app.id))
             return;
         const next = slots.slice();
-        const start = homePage * pageSize;
-        let index = start;
+        let index = pickerSlot >= 0 ? pickerSlot : pickerPage * pageSize;
         while (next[index])
             index++;
-        while (next.length <= index)
-            next.push(null);
-        next[index] = app.id;
-        saveSlots(next);
-        closeLibrary();
+        putInSlot(next, index, app.id);
+        if (!saveLayout(next, pins))
+            return;
         homePage = Math.floor(index / pageSize);
+        if (pickerSlot >= 0)
+            closeLibrary();
     }
 
-    function removeSlot(index) {
-        if (!editing || !slots[index])
+    function removeApp(source, index) {
+        if (!editing || dragSource)
             return;
         const next = slots.slice();
-        next[index] = null;
-        saveSlots(next);
+        const dock = pins.slice();
+        const id = source === "dock" ? dock[index] : next[index];
+        if (!id)
+            return;
+        if (source === "dock")
+            dock.splice(index, 1);
+        else
+            next[index] = null;
+        if (!saveLayout(next, dock))
+            return;
+        removedApp = { id: id, source: source, index: index };
+        removalTimeout.restart();
         selected = -1;
+        selectedPin = "";
+    }
+
+    function undoRemoval() {
+        const removed = removedApp;
+        if (!removed || dragSource)
+            return;
+        const next = slots.slice();
+        const dock = pins.slice();
+        if (removed.source === "dock" && !dock.includes(removed.id) && dock.length < dockLimit)
+            dock.splice(removed.index, 0, removed.id);
+        else if (!(removed.source === "dock" && dock.includes(removed.id)) && !next.includes(removed.id)) {
+            const start = removed.source === "home" ? removed.index : homePage * pageSize;
+            let index = start;
+            while (next[index])
+                index++;
+            putInSlot(next, index, removed.id);
+        }
+        if (saveLayout(next, dock))
+            removedApp = null;
+    }
+
+    Timer {
+        id: removalTimeout
+        interval: 6500
+        onTriggered: root.removedApp = null
     }
 
     function togglePin(app) {
         if (!app)
             return;
-        let next = pins.filter(id => byId[id]);
-        if (next.includes(app.id))
-            next = next.filter(id => id !== app.id);
-        else if (next.length < dockLimit)
-            next.push(app.id);
-        savePins(next);
+        if (pins.includes(app.id))
+            removeApp("dock", pins.indexOf(app.id));
+        else if (dockApps.length < dockLimit)
+            saveLayout(slots, [...dockApps.map(entry => entry.id), app.id]);
         selectedPin = "";
     }
 
     function tapPin(app, icon) {
+        if (!app)
+            return;
         if (!editing) {
             launch(app, iconBounds(icon));
             return;
         }
         selected = -1;
         selectedPin = selectedPin === app.id ? "" : app.id;
-    }
-
-    function savePins(next) {
-        if (pluginService?.savePluginData(pluginId, "dockPins", next))
-            savedPins = next;
     }
 
     function existingAppWindow(app) {
@@ -1221,7 +1418,10 @@ Item {
 
     function closeLibrary() {
         library = false;
+        pickerSlot = -1;
         query = "";
+        if (editing)
+            editFocus.forceActiveFocus();
         search.focus = false;
         Qt.inputMethod.hide();
     }
@@ -1243,6 +1443,7 @@ Item {
             finishRestore();
             minimizeDeadline.stop();
             minimizeMotion.stop();
+            finishMinimizeHandoff();
             minimizingWindow = null;
             minimizeImage = null;
             minimizeAnimating = false;
@@ -1282,6 +1483,46 @@ Item {
     }
 
     PanelWindow {
+        screen: root.tabletScreen
+        visible: root.available && root.tabletHomeEnabled && !root.editing
+            && !root.hasForegroundApp && !root.panel && !DesktopWidgetRegistry.editing
+        anchors { top: true; bottom: true; left: true; right: true }
+        color: "transparent"
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Background
+        WlrLayershell.namespace: "surface11-tablet-home-wallpaper-input"
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            pressAndHoldInterval: 340
+            onPressAndHold: mouse => {
+                if (mouse.button === Qt.LeftButton)
+                    root.startEditing();
+            }
+            onClicked: mouse => {
+                if (mouse.button === Qt.RightButton)
+                    wallpaperMenu.popup();
+            }
+
+            Menu {
+                id: wallpaperMenu
+                MenuItem {
+                    text: qsTr("Edit home screen")
+                    onTriggered: root.startEditing()
+                }
+                MenuItem {
+                    text: qsTr("Desktop options")
+                    visible: CompositorService.desktopContextMenuEnabled
+                    height: visible ? implicitHeight : 0
+                    onTriggered: PopoutService.desktopContextMenu?.open(root.tabletScreen,
+                        wallpaperMenu.x, wallpaperMenu.y, false)
+                }
+            }
+        }
+    }
+
+    PanelWindow {
         id: desktop
 
         screen: root.tabletScreen
@@ -1292,11 +1533,53 @@ Item {
         exclusiveZone: 0
         WlrLayershell.layer: root.editing ? WlrLayer.Overlay : WlrLayer.Bottom
         WlrLayershell.namespace: "surface11-tablet-home"
-        WlrLayershell.keyboardFocus: root.library ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+        WlrLayershell.keyboardFocus: root.editing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+        // In desktop-bar mode Hyprland places this surface in the usable area.
+        readonly property point outputOrigin: {
+            const reserved = root.useDesktopBar ? root.monitor?.lastIpcObject?.reserved : null;
+            return Qt.point(reserved?.[0] ?? 0, reserved?.[1] ?? 0);
+        }
+
+        readonly property rect gridCutout: {
+            const grid = root.appGrid;
+            if (!root.editing || !grid?.showGrid || !grid.visible)
+                return Qt.rect(0, 0, 0, 0);
+            const origin = grid.outputOrigin();
+            return Qt.rect(origin.x - outputOrigin.x, origin.y - outputOrigin.y, grid.width, grid.height);
+        }
+
         mask: Region {
+            Region { item: wallpaperInput.enabled ? wallpaperInput : null }
+            Region {
+                intersection: Intersection.Subtract
+                x: Math.floor(desktop.gridCutout.x)
+                y: Math.floor(desktop.gridCutout.y)
+                width: Math.ceil(desktop.gridCutout.width)
+                height: Math.ceil(desktop.gridCutout.height)
+            }
             Region { item: root.editing && layout.visible ? editToolbar : null }
             Region { item: root.library && layout.visible ? appLibrary : null }
             Region { item: homeDock.visible && layout.visible ? homeDock : null }
+            Region { item: removalNotice.visible ? removalNotice : null }
+        }
+
+        FocusScope {
+            id: editFocus
+            anchors.fill: parent
+            Keys.onEscapePressed: root.finishEditing()
+            // The picker and action bar share this scope so Escape also works while typing.
+        }
+
+        MouseArea {
+            id: wallpaperInput
+            z: -1
+            anchors.fill: parent
+            enabled: root.editing
+            onClicked: {
+                if (!root.dragSource)
+                    root.finishEditing();
+            }
         }
 
         Repeater {
@@ -1334,6 +1617,7 @@ Item {
 
         ColumnLayout {
             id: layout
+            parent: editFocus
             visible: root.tabletHomeEnabled
             scale: root.unlockHomeScale
 
@@ -1390,12 +1674,29 @@ Item {
                     model: root.libraryApps
 
                     delegate: TabletAppTile {
+                        id: pickerTile
                         required property var modelData
                         width: catalog.cellWidth
                         height: catalog.cellHeight
                         app: modelData
-                        dimmed: root.slots.includes(modelData.id)
-                        Accessible.description: dimmed ? qsTr("Already on home screen") : qsTr("Add to home screen")
+                        readonly property int homeSlot: root.slots.indexOf(modelData.id)
+                        enabled: homeSlot < 0
+                        Accessible.description: homeSlot < 0 ? qsTr("Add to home screen")
+                            : Math.floor(homeSlot / root.pageSize) === root.pickerPage
+                                ? qsTr("Already on this page") : qsTr("Already on another page")
+
+                        Label {
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 6
+                            visible: pickerTile.homeSlot >= 0
+                            text: Math.floor(pickerTile.homeSlot / root.pageSize) === root.pickerPage
+                                ? qsTr("On this page")
+                                : qsTr("Page %1").arg(Math.floor(pickerTile.homeSlot / root.pageSize) + 1)
+                            padding: 4
+                            color: Theme.surfaceText
+                            background: Rectangle { radius: 6; color: Theme.surfaceContainerHigh }
+                        }
                         onClicked: root.addApp(modelData)
                     }
                 }
@@ -1423,12 +1724,8 @@ Item {
                         HomeButton {
                             visible: !root.library
                             text: qsTr("Add apps")
-                            onClicked: {
-                                root.selected = -1;
-                                root.selectedPin = "";
-                                root.gridOptionsOpen = false;
-                                root.library = true;
-                            }
+                            enabled: !root.dragSource
+                            onClicked: root.openLibrary()
                         }
 
                         TabletIconButton {
@@ -1441,6 +1738,7 @@ Item {
                         HomeButton {
                             visible: !root.library && !!root.appGrid
                             text: qsTr("Grid size")
+                            enabled: !root.dragSource
                             emphasized: root.gridOptionsOpen
                             onClicked: root.gridOptionsOpen = !root.gridOptionsOpen
                         }
@@ -1464,6 +1762,24 @@ Item {
                         visible: root.gridOptionsOpen && !root.library
                         spacing: 10
 
+                        Repeater {
+                            model: [[5, 3], [6, 2], [6, 3], [6, 4]]
+                            HomeButton {
+                                required property var modelData
+                                text: qsTr("%1×%2").arg(modelData[0]).arg(modelData[1])
+                                emphasized: root.gridColumns === modelData[0] && root.gridRows === modelData[1]
+                                enabled: !root.dragSource
+                                onClicked: root.resizeAppGrid(modelData[0], modelData[1])
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: root.gridOptionsOpen && !root.library
+                        enabled: !root.dragSource
+                        spacing: 8
+
                         Label { text: qsTr("Columns"); color: Theme.surfaceText }
                         SpinBox {
                             from: 2
@@ -1482,7 +1798,6 @@ Item {
                         }
                         HomeButton {
                             text: qsTr("Fill width")
-                            enabled: !!root.appGrid
                             onClicked: root.appGrid?.fillWidth()
                         }
                     }
@@ -1500,6 +1815,35 @@ Item {
 
         }
 
+        Rectangle {
+            id: removalNotice
+            visible: !!root.removedApp && layout.visible
+            parent: editFocus
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: layout.y + (root.editing ? editToolbar.y : homeDock.y) - height - 8
+            width: noticeContent.implicitWidth + 24
+            height: noticeContent.implicitHeight + 12
+            radius: height / 2
+            color: Theme.surfaceContainerHigh
+            border.color: Theme.outline
+
+            RowLayout {
+                id: noticeContent
+                anchors.centerIn: parent
+                Label {
+                    text: qsTr("Removed %1").arg(root.byId[root.removedApp?.id]?.name ?? "")
+                    color: Theme.surfaceText
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: 240
+                }
+                HomeButton {
+                    text: qsTr("Undo")
+                    enabled: !root.dragSource
+                    onClicked: root.undoRemoval()
+                }
+            }
+        }
+
     }
 
     PanelWindow {
@@ -1513,18 +1857,12 @@ Item {
         mask: Region {}
 
         TabletAppTile {
-            x: root.dragPosition.x - (root.monitor?.x ?? 0) - width / 2
-            y: root.dragPosition.y - (root.monitor?.y ?? 0) - height / 2
-            width: 69
-            height: 69
-            compact: true
+            x: root.dragPosition.x - root.dragOffset.x
+            y: root.dragPosition.y - root.dragOffset.y
+            width: root.dragSize.width
+            height: root.dragSize.height
+            compact: root.dragCompact
             app: root.dragApp
-            opacity: 0.94
-            NumberAnimation on scale {
-                from: 0.94; to: 1.13; duration: 195
-                easing.type: Easing.OutBack
-                running: root.dragSource !== ""
-            }
         }
     }
 
@@ -1706,14 +2044,11 @@ Item {
             id: minimizePreview
             property real progress: 0
             readonly property rect origin: root.minimizeStart
-            readonly property rect target: tabletPanel.iconWindowBounds(origin, root.minimizeTarget, 46)
-            readonly property rect frame: tabletPanel.mixRect(origin, target, progress)
             visible: root.minimizeAnimating
-            width: frame.width
-            height: frame.height
-            x: frame.x
-            y: frame.y
-            opacity: (minimizeSnapshot.status === Image.Ready ? 1 : 0.30) * (1 - Math.pow(progress, 6))
+            width: origin.width
+            height: origin.height
+            x: origin.x
+            y: origin.y
             radius: root.windowRadius
             color: Theme.surfaceContainer
 
@@ -1734,13 +2069,24 @@ Item {
                 from: 0; to: 1; duration: 370
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [0.38, 0, 0.25, 1, 1, 1]
-                onFinished: {
-                    root.minimizingWindow = null;
-                    root.minimizeImage = null;
-                    root.minimizeAnimating = false;
-                }
             }
         }
+        TabletMinimizeEffect {
+            anchors.fill: parent
+            visible: root.minimizeAnimating
+            preview: minimizePreview
+            destination: root.minimizeBadge(root.minimizingWindow)
+            progress: minimizePreview.progress
+            previewOpacity: minimizeSnapshot.status === Image.Ready ? 1 : 0.30
+            onArrived: root.minimizeTile(root.minimizingWindow)?.pulseMinimize()
+            onFinished: {
+                root.finishMinimizeHandoff();
+                root.minimizingWindow = null;
+                root.minimizeImage = null;
+                root.minimizeAnimating = false;
+            }
+        }
+
     }
 
     PanelWindow {
@@ -1823,9 +2169,12 @@ Item {
         required property real availableWidth
         required property var entries
         property bool editable: false
+        readonly property alias drawerButton: drawerButton
         readonly property bool showDrawer: !editable || !root.editing
         readonly property bool showEdit: editable && !root.editing
-        readonly property int count: entries.length + (showDrawer ? 1 : 0) + (showEdit ? 1 : 0)
+        readonly property bool editingDock: editable && root.editing
+        readonly property int pinCells: editingDock ? Math.min(root.dockLimit, root.dockApps.length + 1) : entries.length
+        readonly property int count: pinCells + (showDrawer ? 1 : 0) + (showEdit ? 1 : 0)
         readonly property real cell: Math.min(58, (availableWidth - 20 - 3 * Math.max(0, count - 1)) / Math.max(1, count))
 
         implicitWidth: icons.implicitWidth + 20
@@ -1843,10 +2192,20 @@ Item {
         }
 
         function dropIndex(position) {
-            const point = bar.mapFromGlobal(position.x, position.y);
+            const point = bar.mapFromItem(desktop.contentItem,
+                position.x - desktop.outputOrigin.x, position.y - desktop.outputOrigin.y);
             if (point.y < -10 || point.y > height + 10 || point.x < -25 || point.x > width + 25)
                 return -1;
-            return Math.max(0, Math.min(root.dockLimit - 1, entries.length, Math.floor((point.x - 10) / (cell + 3))));
+            return Math.max(0, Math.min(root.dockLimit - 1, root.dockApps.length, Math.floor((point.x - 10) / (cell + 3))));
+        }
+
+        TabletTileDragArea {
+            anchors.fill: parent
+            enabled: bar.editable
+            controller: root
+            source: "dock"
+            index: -1
+            app: null
         }
 
         RowLayout {
@@ -1856,20 +2215,35 @@ Item {
 
             Repeater {
                 id: pinnedTiles
-                model: bar.entries
+                model: root.dockLimit
                 TabletAppTile {
                     id: dockTile
-                    required property var modelData
                     required property int index
+                    visible: index < bar.pinCells
                     Layout.preferredWidth: bar.cell
                     Layout.preferredHeight: 58
                     compact: true
-                    app: modelData
+                    app: bar.entries[index] ?? null
+                    emptyTarget: bar.editingDock && root.dragSource !== ""
+                    removeFromDock: true
+                    showRemove: wiggle && !!app
+                    onRemoveRequested: root.removeApp("dock", root.pins.indexOf(app.id))
+                    onAppChanged: {
+                        if (!bar.editable || !root.dragSource || !app || app.id === root.dragId)
+                            return;
+                        const previous = root.previousDragDockApps.findIndex(entry => entry.id === app.id);
+                        if (previous >= 0 && previous !== index)
+                            slideFrom((previous - index) * (bar.cell + icons.spacing), 0);
+                    }
                     selected: bar.editable && (root.dragDockTarget === index || root.selectedPin === app?.id)
                     displaced: bar.editable && root.dragSource !== "" && app?.id === root.dragId
                     wiggle: bar.editable && root.editing && root.dragSource === ""
                     wigglePhase: index % 3
                     onClicked: {
+                        if (bar.editable) {
+                            root.tapPin(app, iconBadge);
+                            return;
+                        }
                         const origin = root.iconBounds(dockTile.iconBadge);
                         root.dismissPanel();
                         root.launch(app, origin);
@@ -1899,6 +2273,7 @@ Item {
             }
 
             TabletIconButton {
+                id: drawerButton
                 visible: bar.showDrawer
                 Layout.preferredWidth: bar.cell
                 Layout.preferredHeight: 58

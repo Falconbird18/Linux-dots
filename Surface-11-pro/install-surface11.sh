@@ -71,6 +71,8 @@ for helper in \
   input/tabletHome/TabletHome.qml \
   input/tabletHome/TabletHomeSettings.qml \
   input/tabletHome/TabletOverview.qml \
+  input/tabletHome/TabletMinimizeEffect.qml \
+  input/tabletHome/tablet-minimize.vert.qsb \
   input/tabletHome/TabletMotion.qml \
   input/tabletHome/TabletLauncher.qml \
   input/tabletHome/TabletBackdrop.qml \

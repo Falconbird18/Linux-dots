@@ -36,7 +36,8 @@ install -Dm644 "$SCRIPT_DIR/touch-effects.qml" "$HOME/.local/lib/surface11/touch
 bash "$SCRIPT_DIR/update-hyprland-plugins.sh" "$plugin_action" touch-observer "$HOME/.local/lib/surface11/touch-observer.so"
 install -Dm644 "$SCRIPT_DIR/touch.lua" "$config_home/hypr/surface11-touch.lua"
 for file in plugin.json pin.py screenshot.py HomeButton.qml TabletHome.qml TabletHomeSettings.qml \
-    TabletOverview.qml TabletMotion.qml TabletLauncher.qml TabletBackdrop.qml TabletLock.qml TabletLockCover.qml TabletPowerMenu.qml WindowThumbnail.qml \
+    TabletOverview.qml TabletMinimizeEffect.qml tablet-minimize.vert.qsb TabletMotion.qml \
+    TabletLauncher.qml TabletBackdrop.qml TabletLock.qml TabletLockCover.qml TabletPowerMenu.qml WindowThumbnail.qml \
     TabletGlyph.qml TabletIconButton.qml TabletWidget.qml TabletAppTile.qml TabletAppGrid.qml TabletTileDragArea.qml; do
     install -Dm644 "$SCRIPT_DIR/tabletHome/$file" "$config_home/dms/plugins/tabletHome/$file"
 done
