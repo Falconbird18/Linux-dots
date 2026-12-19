@@ -17,10 +17,11 @@ INSTALL_WALLPAPERS=true
 APP_GROUPS=(everyday productivity creative development)
 usage() {
     cat <<'HELP'
-Usage: ./install.sh [setup|desktop|sync|apps GROUP...|sharing|printing|keyboard|musescore|wallpapers] [--dry-run] [--yes]
+Usage: ./install.sh [setup|desktop|sync|configs|apps GROUP...|sharing|printing|keyboard|musescore|wallpapers] [--dry-run] [--yes]
   setup       Guided setup (default); choose components and review
   desktop     Install the desktop, sync shared settings, and copy wallpapers
-  sync        Sync shared settings and wallpapers, including MuseScore settings
+  sync        Install missing packages from packages.conf
+  configs     Sync shared settings and wallpapers, including MuseScore settings
   apps        Install groups: everyday productivity creative development gaming
   sharing     Install Miracast and WayVNC and configure the Miracast firewall
   printing    Install and enable CUPS and network printer discovery
@@ -50,7 +51,7 @@ if ((${#args[@]})); then
 fi
 case "$SETUP" in
     setup) SETUP=guided ;;
-    guided|desktop|sync|apps|sharing|printing|keyboard|musescore|wallpapers) ;;
+    guided|desktop|sync|configs|apps|sharing|printing|keyboard|musescore|wallpapers) ;;
     *) usage >&2; exit 2 ;;
 esac
 if [[ $SETUP == apps ]]; then
@@ -68,6 +69,12 @@ fi
 if [[ $EUID == 0 && $DRY_RUN == false ]]; then
     echo 'Run as your normal user; sudo is requested only for system changes.' >&2
     exit 1
+fi
+if [[ $SETUP == sync ]]; then
+    if $DRY_RUN; then
+        exec "$REPO_DIR/reload-packages.sh" --dry-run
+    fi
+    exec "$REPO_DIR/reload-packages.sh"
 fi
 CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -94,7 +101,7 @@ else
     APP_GROUPS=()
     case "$SETUP" in
         desktop) INSTALL_DESKTOP=true INSTALL_CONFIGS=true INSTALL_WALLPAPERS=true ;;
-        sync) CONFIGS_ONLY=true INSTALL_CONFIGS=true INSTALL_MUSESCORE=true INSTALL_WALLPAPERS=true ;;
+        configs) CONFIGS_ONLY=true INSTALL_CONFIGS=true INSTALL_MUSESCORE=true INSTALL_WALLPAPERS=true ;;
         apps) APP_GROUPS=("${args[@]}") ;;
         sharing) INSTALL_SCREEN_SHARING=true ;;
         printing) INSTALL_PRINTING=true ;;

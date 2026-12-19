@@ -21,7 +21,8 @@ On a fully updated Arch installation, run the commands you need as your normal u
 | Task | Command |
 | --- | --- |
 | Install Hyprland, Dux Shell, shared settings and wallpapers | `./install.sh desktop` |
-| Sync dotfiles and wallpapers on an existing desktop | `./install.sh sync` |
+| Reload packages from `packages.conf` | `./install.sh sync` |
+| Sync dotfiles and wallpapers on an existing desktop | `./install.sh configs` |
 | Install selected app groups | `./install.sh apps everyday productivity` |
 | Install Audacity 4 with its display-scaling launcher and the other Creative apps | `./install.sh apps creative` |
 | Set up Miracast and WayVNC | `./install.sh sharing` |
@@ -31,7 +32,7 @@ On a fully updated Arch installation, run the commands you need as your normal u
 | Copy only the wallpapers | `./install.sh wallpapers` |
 | Choose components and review them interactively | `./install.sh` |
 
-The desktop and sync commands detect the hardware and keep any existing
+The desktop and configs commands detect the hardware and keep any existing
 display layout. Use the interactive guide to pick another profile or select
 automatic display settings.
 
@@ -220,10 +221,10 @@ Commit and push intended shared edits from one laptop, then on the other:
 
 ```bash
 git pull --ff-only
-./install.sh sync
+./install.sh configs
 ```
 
-Sync preserves the current display layout and skips package installation,
+The `configs` command preserves the current display layout and skips package installation,
 services, keyd and plugin scanning. Use the guided setup’s Display step to
 restore a saved profile.
 
@@ -263,7 +264,7 @@ appears restarts the hold. Drag with the primary mouse button or with a finger t
 resize the window as floating. Multiple touch contacts can hold different handles.
 Maximized windows also support resizing. The installer
 builds the resize plugin against the installed Hyprland version. After a
-Hyprland upgrade, run `./install.sh sync` and start a new Hyprland session.
+Hyprland upgrade, run `./install.sh configs` and start a new Hyprland session.
 
 To share DMS shell preferences too, put the keys you want to share in
 `.config/dms/config.d/00-shared.json` in the checkout, then run the installer
@@ -275,7 +276,7 @@ precedence. Review any machine-specific values before committing.
 The installer copies other configurations and retains unrelated files.
 Replaced files and symlinks are backed up under
 `${XDG_STATE_HOME:-~/.local/state}/dotfiles/backups`; the location is printed.
-`./install.sh --dry-run` previews the sync. Config paths respect `XDG_CONFIG_HOME` and
+`./install.sh configs --dry-run` previews the configuration sync. Config paths respect `XDG_CONFIG_HOME` and
 `XDG_DATA_HOME`. Selected wallpapers go to
 `${XDG_DATA_HOME:-~/.local/share}/backgrounds/Tempora`. Keyd's previous system
 configuration is backed up separately. Restart affected apps or log in again;
