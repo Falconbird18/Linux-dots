@@ -14,11 +14,11 @@ INSTALL_KEYD=true
 INSTALL_MUSESCORE=true
 INSTALL_MUSESCORE_REVERB=true
 INSTALL_WALLPAPERS=true
-APP_GROUPS=(everyday productivity creative development)
+APP_GROUPS=()
 usage() {
     cat <<'HELP'
 Usage: ./install.sh [setup|desktop|sync|configs|apps GROUP...|sharing|printing|keyboard|musescore|wallpapers] [--dry-run] [--yes]
-  setup       Guided setup (default); choose components and review
+  setup       Choose full setup, package sync, or configuration sync (default)
   desktop     Install the desktop, sync shared settings, and copy wallpapers
   sync        Install missing packages from packages.conf
   configs     Sync shared settings and wallpapers, including MuseScore settings
@@ -70,11 +70,10 @@ if [[ $EUID == 0 && $DRY_RUN == false ]]; then
     echo 'Run as your normal user; sudo is requested only for system changes.' >&2
     exit 1
 fi
+PACKAGE_RELOAD=("$REPO_DIR/reload-packages.sh")
+if $DRY_RUN; then PACKAGE_RELOAD+=(--dry-run); fi
 if [[ $SETUP == sync ]]; then
-    if $DRY_RUN; then
-        exec "$REPO_DIR/reload-packages.sh" --dry-run
-    fi
-    exec "$REPO_DIR/reload-packages.sh"
+    exec "${PACKAGE_RELOAD[@]}"
 fi
 CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -280,7 +279,18 @@ if $INSTALL_MUSESCORE && ! $DRY_RUN && { pgrep -x mscore >/dev/null || pgrep -x 
 fi
 if ! $CONFIGS_ONLY; then
     source "$REPO_DIR/scripts/packages.sh"
-    install_packages
+    if [[ $SETUP == guided ]]; then
+        heading 'Syncing packages from packages.conf'
+        "${PACKAGE_RELOAD[@]}"
+        if ! $DRY_RUN; then
+            enable_package_services
+            if pacman -Q audacity4-bin >/dev/null 2>&1; then
+                INSTALL_AUDACITY_LAUNCHER=true
+            fi
+        fi
+    else
+        install_packages
+    fi
 fi
 if $INSTALL_DESKTOP; then
     heading 'Restoring DMS plugins'

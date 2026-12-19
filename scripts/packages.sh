@@ -74,6 +74,10 @@ install_packages() {
         fi
         sudo pacman -S --needed --noconfirm dragonfly-reverb-vst3
     fi
+    enable_package_services
+}
+
+enable_package_services() {
     if $INSTALL_DESKTOP || $INSTALL_MUSESCORE; then
         systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service
     fi

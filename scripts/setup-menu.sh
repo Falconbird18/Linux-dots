@@ -33,24 +33,27 @@ ask_yes_no() {
     done
 }
 configure_setup() {
-    local choice default=3 group confirmed
+    local choice default=3 confirmed
     heading 'Tempora · Your Arch workspace'
     printf 'Shared setup for Surface, HP and other computers.\n'
     case "$PROFILE" in surface) default=1 ;; hp) default=2 ;; esac
     if ! $ACCEPT_DEFAULTS; then
-        heading '1 / 4 · Device & installation'
+        printf '\n  1  Full setup — sync packages and configuration\n  2  Sync packages only\n  3  Sync configuration only\n'
+        choose choice 'Installation' 1 '1 2 3'
+        case "$choice" in
+            2) exec "${PACKAGE_RELOAD[@]}" ;;
+            3) CONFIGS_ONLY=true ;;
+        esac
+        heading 'Device'
         printf '  1  Surface Pro 11\n  2  HP Pavilion 15\n  3  Other computer\n'
         choose choice 'Device' "$default" '1 2 3'
         case "$choice" in 1) PROFILE=surface ;; 2) PROFILE=hp ;; 3) PROFILE=other ;; esac
-        printf '\n  1  Full setup — packages and configuration\n  2  Sync configuration only — keep installed packages\n'
-        choose choice 'Installation' 1 '1 2'
-        [[ $choice != 2 ]] || CONFIGS_ONLY=true
     fi
     source "$REPO_DIR/profiles/$PROFILE.sh"
     DISPLAY_SETTINGS=$PROFILE_DISPLAY
     [[ ! -f $CONFIG_HOME/hypr/dms/outputs.lua ]] || DISPLAY_SETTINGS=keep
     if ! $ACCEPT_DEFAULTS; then
-        heading '2 / 4 · Display'
+        heading 'Display'
         printf '  1  Keep this computer’s layout (use device defaults if none exists)\n'
         printf '  2  Apply saved %s display profile\n  3  Automatic modes and scaling\n' "$PROFILE"
         choose choice 'Display settings' 1 '1 2 3'
@@ -65,41 +68,25 @@ configure_setup() {
         INSTALL_MUSESCORE_REVERB=false
         INSTALL_DESKTOP=false
         INSTALL_SCREEN_SHARING=false
-        APP_GROUPS=()
     elif ! $ACCEPT_DEFAULTS; then
-        heading '3 / 4 · Components'
-        ask_yes_no INSTALL_DESKTOP 'Install Hyprland, DMS, desktop tools and fonts?'
-        ask_yes_no INSTALL_SCREEN_SHARING 'Install Roku/Miracast casting and WayVNC remote desktop sharing?'
+        heading 'Configuration options'
+        ask_yes_no INSTALL_DESKTOP 'Restore DMS plugins and enable the DMS service?'
+        ask_yes_no INSTALL_SCREEN_SHARING 'Configure Roku/Miracast casting and WayVNC?'
         ask_yes_no INSTALL_KEYD 'Install and enable your keyd keyboard layout?'
-        ask_yes_no INSTALL_MUSESCORE 'Install MuseScore, Dragonfly reverbs and Muse Sounds Manager?'
+        ask_yes_no INSTALL_MUSESCORE 'Apply MuseScore audio settings and register Dragonfly reverbs?'
         INSTALL_MUSESCORE_REVERB=$INSTALL_MUSESCORE
-        APP_GROUPS=()
-        printf '\nChoose app groups (Enter accepts the suggested answer).\n'
-        printf '  Everyday: Firefox, Chromium, Thunderbird, Discord, VLC, Spotify, FreeTube, Proton\n'
-        ask_yes_no confirmed 'Install everyday apps?'
-        if $confirmed; then APP_GROUPS+=(everyday); fi
-        printf '  Productivity: LibreOffice, Okular, Anki, Zotero, calendar and scanning tools\n'
-        ask_yes_no confirmed 'Install productivity apps?'
-        if $confirmed; then APP_GROUPS+=(productivity); fi
-        printf '  Creative: GIMP, Inkscape, Krita, Kdenlive, Blender, Audacity 4, LMMS and more\n'
-        ask_yes_no confirmed 'Install creative apps?'
-        if $confirmed; then APP_GROUPS+=(creative); fi
-        printf '  Development: Zed, Neovim, Node, Python, Rust, Docker, Godot, Android Studio\n'
-        ask_yes_no confirmed 'Install development tools?'
-        if $confirmed; then APP_GROUPS+=(development); fi
-        printf '  Gaming: Luanti, Wine and Winetricks\n'
-        ask_yes_no confirmed 'Install gaming tools?' n
-        if $confirmed; then APP_GROUPS+=(gaming); fi
     fi
     if ! $ACCEPT_DEFAULTS; then
         ask_yes_no INSTALL_WALLPAPERS 'Copy the bundled wallpapers?'
     fi
-    heading '4 / 4 · Review'
+    heading 'Review'
     printf '  Device:        %s\n  Display:       %s\n' "$PROFILE" "$DISPLAY_SETTINGS"
     printf '  Configs only:  %s\n  Desktop:       %s\n  Keyboard:      %s\n' "$CONFIGS_ONLY" "$INSTALL_DESKTOP" "$INSTALL_KEYD"
     printf '  Screen sharing: %s\n' "$INSTALL_SCREEN_SHARING"
     printf '  MuseScore FX:  %s\n  Wallpapers:    %s\n' "$INSTALL_MUSESCORE_REVERB" "$INSTALL_WALLPAPERS"
-    printf '  App groups:    %s\n' "${APP_GROUPS[*]:-none}"
+    if ! $CONFIGS_ONLY; then
+        printf '  Packages:      packages.conf\n'
+    fi
     printf '  Preview only:  %s\n' "$DRY_RUN"
     printf '\nExisting files are backed up before replacement. Surface hardware setup stays separate.\n'
     if ! $ACCEPT_DEFAULTS; then

@@ -30,7 +30,7 @@ On a fully updated Arch installation, run the commands you need as your normal u
 | Install and enable the keyd layout | `./install.sh keyboard` |
 | Install MuseScore, its audio settings and Dragonfly reverbs | `./install.sh musescore` |
 | Copy only the wallpapers | `./install.sh wallpapers` |
-| Choose components and review them interactively | `./install.sh` |
+| Choose full setup, package sync, or configuration sync | `./install.sh` |
 
 The desktop and configs commands detect the hardware and keep any existing
 display layout. Use the interactive guide to pick another profile or select
@@ -50,11 +50,11 @@ Surface Pro 11 for Business** for tablet features, cameras, or the Intel NPU. Fo
 See [the Surface camera setup notes](Surface-11-pro/README.md) for prerequisites,
 reproducibility, checks, and calibration limitations.
 
-### Default apps
+### Installer modes
 
-These groups are curated from the apps installed on the HP. Desktop, MuseScore,
-and the first four app groups default to **yes**; Gaming defaults to **no**.
-Each group can be declined independently.
+- **Full setup** installs missing packages from `packages.conf`, then applies shared settings and the configuration options you select.
+- **Sync packages only** runs the package reload script.
+- **Sync configuration only** applies shared settings and offers to copy wallpapers. It skips package installation.
 
 ### Reload the Surface package setup
 
@@ -87,14 +87,12 @@ Flathub as needed. Set up other remotes such as `ladybird` first, or install the
 original bundle for a ref whose origin has no remote URL, such as
 `ai.storyteller.stencilcraft.nightly`.
 
-The guided installer still uses the smaller group lists in `packages/`.
-Those lists contain only packages found on the Surface. Use the manifest and
-reload command to reproduce your selected packages and apps.
+The standalone `apps` and `desktop` commands use the smaller group lists
+in `packages/`. Full setup and package sync use `packages.conf`.
 
 Append `--dry-run` to preview a command, for example
-`./install.sh desktop --dry-run`. Use `./install.sh --yes` to run the guided
-setup with its full set of suggested defaults, or `./install.sh --help` to see
-all commands. If input ends during guided setup, it cancels before making changes.
+`./install.sh --dry-run`. Use `./install.sh --yes` to run full setup with the
+default configuration options, or `./install.sh --help` to see all commands. If input ends during guided setup, it cancels before making changes.
 
 Missing AUR packages are built with paru or yay; if neither exists, the script
 builds paru first as the normal user. The desktop group uses Arch's `hyprland`
