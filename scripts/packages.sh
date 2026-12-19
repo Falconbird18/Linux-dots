@@ -69,7 +69,7 @@ install_packages() {
             local build_dir
             build_dir=$(mktemp -d)
             cp -- "$REPO_DIR/packages/musescore-vst3-host/PKGBUILD" "$build_dir/"
-            (cd "$build_dir" && makepkg --install --noconfirm)
+            (cd "$build_dir" && makepkg --install --needed --noconfirm)
             rm -rf -- "$build_dir"
         fi
         sudo pacman -S --needed --noconfirm dragonfly-reverb-vst3

@@ -54,8 +54,8 @@ declare -A installed=()
 while read -r package; do
     if [[ -n $package ]]; then installed[$package]=1; fi
 done <<< "$installed_packages"
-declare -A desired_packages=()
-declare -a native=() foreign=() flatpaks=() desired_flatpaks=()
+declare -A desired_packages=() local_packages=()
+declare -a native=() foreign=() flatpaks=() desired_flatpaks=() local_flatpaks=()
 wants_local_vst3_host=false
 wants_dragonfly=false
 line_number=0
@@ -63,8 +63,12 @@ while read -r kind name remote ref extra || [[ -n $kind ]]; do
     ((line_number += 1))
     case "$kind" in
         ''|\#*) continue ;;
-        repo|endeavouros|foreign)
+        repo|endeavouros|foreign|local)
             if [[ $name =~ ^[a-zA-Z0-9@_+.][a-zA-Z0-9@_+.-]*$ && -z $remote ]]; then
+                if [[ $kind == local ]]; then
+                    local_packages[$name]=1
+                    continue
+                fi
                 if [[ $kind == endeavouros ]]; then
                     if [[ $os_id == endeavouros ]]; then
                         desired_packages[$name]=1
@@ -83,15 +87,25 @@ while read -r kind name remote ref extra || [[ -n $kind ]]; do
                 fi
                 continue
             fi ;;
-        flatpak)
-            if [[ $name =~ ^(user|system)$ && $remote =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ &&
+        flatpak|local-flatpak)
+            # Local entries omit the remote. Both forms use the same app ref syntax.
+            if [[ $kind == local-flatpak && -z $ref ]]; then
+                ref=$remote
+                remote=
+            fi
+            if [[ $name =~ ^(user|system)$ &&
                   $ref =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_]*/[a-zA-Z0-9_.-]+)?$ &&
                   $ref != -* && -z $extra ]]; then
-                desired_flatpaks+=("$name $ref")
-                if ! flatpak info "--$name" "$ref" >/dev/null 2>&1; then
-                    flatpaks+=("$name $remote $ref")
+                if [[ $kind == local-flatpak && -z $remote ]]; then
+                    local_flatpaks+=("$kind $name $ref")
+                    continue
+                elif [[ $kind == flatpak && $remote =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]; then
+                    desired_flatpaks+=("$kind $name $ref")
+                    if ! flatpak info "--$name" "$ref" >/dev/null 2>&1; then
+                        flatpaks+=("$name $remote $ref")
+                    fi
+                    continue
                 fi
-                continue
             fi ;;
     esac
     printf '%s:%s: invalid package entry\n' "$manifest" "$line_number" >&2
@@ -100,7 +114,7 @@ done < "$manifest"
 
 # Recompute the removal plan after installing, so new dependencies are protected.
 plan_removals() {
-    local phase=$1 explicit package entry scope ref full_ref apps
+    local phase=$1 explicit package entry kind scope ref full_ref apps
     local -a candidates=()
     local -A keep_flatpaks=() explicit_names=()
     package_removals=()
@@ -119,7 +133,7 @@ plan_removals() {
     while read -r package; do
         if [[ -z $package ]]; then continue; fi
         explicit_names[$package]=1
-        if [[ ! ${desired_packages[$package]+present} ]]; then
+        if [[ ! ${desired_packages[$package]+present} && ! ${local_packages[$package]+present} ]]; then
             candidates+=("$package")
         fi
     done <<< "$explicit"
@@ -154,11 +168,11 @@ plan_removals() {
         fi
         return 0
     fi
-    for entry in "${desired_flatpaks[@]}"; do
-        read -r scope ref <<< "$entry"
+    for entry in "${desired_flatpaks[@]}" "${local_flatpaks[@]}"; do
+        read -r kind scope ref <<< "$entry"
         if full_ref=$(flatpak info "--$scope" --show-ref "$ref" 2>/dev/null); then
             keep_flatpaks["$scope $full_ref"]=1
-        elif [[ $phase == apply ]]; then
+        elif [[ $phase == apply && $kind == flatpak ]]; then
             printf 'Missing Flatpak %s (%s). No removals were attempted.\n' "$ref" "$scope" >&2
             return 1
         fi
@@ -265,7 +279,7 @@ for package in "${foreign[@]}"; do
                 trap 'rm -r -- "$build_dir"' EXIT
                 cp -- "$repo_dir/packages/musescore-vst3-host/PKGBUILD" "$build_dir/" || exit 1
                 cd -- "$build_dir" || exit 1
-                makepkg --syncdeps --install
+                makepkg --syncdeps --install --needed
             ); then
                 failed=1
             fi ;;

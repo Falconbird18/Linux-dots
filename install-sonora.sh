@@ -148,7 +148,7 @@ EOF
 if "$build_only"; then
     PKGDEST="$cache" makepkg --cleanbuild --force
 else
-    PKGDEST="$cache" makepkg --cleanbuild --force --syncdeps --install
+    PKGDEST="$cache" makepkg --cleanbuild --force --syncdeps --install --needed
 fi
 printf '\nSonora %s package saved in %s\n' "$version" "$cache"
 if ! "$build_only"; then

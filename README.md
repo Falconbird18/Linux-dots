@@ -90,7 +90,8 @@ recalculated against the updated system. Pacman checks removal dependencies
 even in force mode.
 
 The same manifest produces the same shared explicitly installed packages and
-Flatpak apps on both computers. EndeavourOS-only entries apply only there.
+Flatpak apps on both computers. EndeavourOS-only entries apply only there, and
+local entries can differ between computers.
 Package versions, installed dependencies, and runtimes can differ. Reload
 verifies the resulting selections and reports a mismatch if a removal was
 declined. Run `./reload-packages.sh --check` on each computer to verify its
@@ -110,16 +111,23 @@ want to install the manifest's foreign packages. Add `foreign yay` or
 `foreign paru` to your Arch manifest to keep that helper across reloads.
 
 Use `foreign NAME` for a package outside the configured pacman repositories.
-Reload handles Sonora
-and the local MuseScore VST3 package with their existing build recipes. It uses
-yay or paru for other foreign packages. Packages unavailable through those
+Reload builds the MuseScore VST3 package using the bundled recipe. It uses
+yay or paru for other packages marked `foreign`. Packages unavailable through those
 helpers need their original installer or package archive.
 
 Use `flatpak SCOPE REMOTE APP_ID` for an app, where the scope is `user` or
 `system`. Append `//BRANCH` to select a branch explicitly. Reload adds
-Flathub as needed. Set up other remotes such as `ladybird` first, or install the
-original bundle for a ref whose origin has no remote URL, such as
-`ai.storyteller.stencilcraft.nightly`.
+Flathub as needed. Set up other remotes such as `ladybird` first.
+
+Use `local NAME` for a pacman package you install separately, such as
+`local sonora-bin`, or `local-flatpak SCOPE APP_ID[//BRANCH]` for a Flatpak
+you install from a local bundle. Reload keeps those entries where they are
+already installed and skips them where they are absent. For example:
+
+```text
+local sonora-bin
+local-flatpak user ai.storyteller.stencilcraft.nightly//stable
+```
 
 The standalone `apps` and `desktop` commands use the smaller group lists
 in `packages/`. Full setup and package sync use `packages.conf`.
