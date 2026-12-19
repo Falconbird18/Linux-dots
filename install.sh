@@ -30,7 +30,7 @@ Usage: ./install.sh [setup|desktop|sync|configs|apps GROUP...|sharing|printing|k
   musescore   Install MuseScore, audio settings, and Dragonfly reverbs
   wallpapers  Copy the bundled wallpapers
   --dry-run   Preview changes
-  --force     Refresh repositories and upgrade the system during package reload
+  --force     Upgrade the system with pacman dependency checks disabled
   --yes       Accept detected settings and suggested defaults in guided setup
   --help      Show help
 

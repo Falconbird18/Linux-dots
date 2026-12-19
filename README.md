@@ -75,8 +75,9 @@ Pacman shows the resolved transaction, including upgrades or replacements, for
 confirmation. If an install fails with a dependency version conflict, retry
 with `./install.sh sync --force` or `./reload-packages.sh --force`. Force mode
 refreshes the repository databases and requests the missing packages alongside a
-full system upgrade. Pacman still checks dependencies and asks for confirmation.
-Add `--dry-run` to preview the requested changes without refreshing databases
+full system upgrade. It passes `-dd` to pacman to skip all dependency checks.
+Pacman still asks for confirmation. Review removals carefully because packages
+can be left without dependencies they need. Add `--dry-run` to preview the requested changes without refreshing databases
 or installing anything.
 
 Reload installs missing entries and can be rerun. Removing a line removes it

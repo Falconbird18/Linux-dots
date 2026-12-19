@@ -7,7 +7,7 @@ dry_run=false
 force=false
 usage() {
     echo 'Usage: ./reload-packages.sh [--dry-run] [--force] [--config FILE]'
-    echo '  --force    Refresh repository databases and include a full system upgrade.'
+    echo '  --force    Upgrade the system with pacman dependency checks disabled.'
 }
 
 while (($#)); do
@@ -95,7 +95,8 @@ if $wants_dragonfly && ! $wants_local_vst3_host && [[ ! ${installed[dragonfly-re
 fi
 printf 'Package changes requested by %s\n' "$manifest"
 if $force; then
-    echo '  Refresh repository databases and upgrade the whole system. Review pacman’s transaction before confirming.'
+    echo '  Refresh repository databases and upgrade the whole system.'
+    echo '  Warning: pacman will skip all dependency checks. Reviewing removals is especially important because they can leave installed software unusable.'
 fi
 if ((${#native[@]})); then
     printf '  Install repository package %s\n' "${native[@]}"
@@ -115,11 +116,15 @@ if ! $force && ((${#native[@]} + ${#foreign[@]} + ${#flatpaks[@]} == 0)) &&
 fi
 
 pacman_operation=-S
-if $force; then pacman_operation=-Syyu; fi
+pacman_dependency_options=()
+if $force; then
+    pacman_operation=-Syyu
+    pacman_dependency_options=(-dd)
+fi
 if $force || ((${#native[@]})); then
-    if ! run sudo pacman "$pacman_operation" --needed -- "${native[@]}"; then
+    if ! run sudo pacman "$pacman_operation" "${pacman_dependency_options[@]}" --needed -- "${native[@]}"; then
         if ! $force; then
-            echo 'If pacman reported a version conflict, retry the same command with --force to include a full system upgrade.' >&2
+            echo 'If pacman reported a version conflict, a full system upgrade may resolve it. See --help for the force option and its effect on dependency checks.' >&2
         fi
         exit 1
     fi
@@ -160,7 +165,7 @@ done
 # Install the selected VST3 provider before pacman resolves the reverb's dependency.
 if $wants_dragonfly && $wants_local_vst3_host && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then
     if $dry_run || pacman -Qq musescore-vst3-host >/dev/null 2>&1; then
-        run sudo pacman -S --needed -- dragonfly-reverb-vst3 || failed=1
+        run sudo pacman -S "${pacman_dependency_options[@]}" --needed -- dragonfly-reverb-vst3 || failed=1
     else
         echo 'Install musescore-vst3-host before reloading Dragonfly Reverb.' >&2
         failed=1
