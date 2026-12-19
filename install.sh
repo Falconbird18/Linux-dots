@@ -289,6 +289,10 @@ if $FORCE_PACKAGES && [[ $SETUP != guided ]]; then
     echo '--force is available for full setup and package sync.' >&2
     exit 2
 fi
+if ! $DRY_RUN && { ! $CONFIGS_ONLY || [[ $SETUP == configs ]]; }; then
+    source "$REPO_DIR/scripts/sudo-session.sh"
+    start_sudo_session
+fi
 if ! $CONFIGS_ONLY; then
     if [[ $SETUP == guided ]]; then
         heading 'Syncing packages from packages.conf'

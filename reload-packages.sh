@@ -216,7 +216,7 @@ fi
 printf 'Package changes requested by %s\n' "$manifest"
 if $force; then
     echo '  Refresh repository databases and upgrade the whole system.'
-    echo '  Warning: pacman will skip all dependency checks. Reviewing removals is especially important because they can leave installed software unusable.'
+    echo '  Warning: pacman will skip all dependency checks. This can leave installed software unusable.'
 fi
 if ((${#native[@]})); then
     printf '  Install repository package %s\n' "${native[@]}"
@@ -250,6 +250,30 @@ if ! $force && ((${#native[@]} + ${#foreign[@]} + ${#flatpaks[@]} == 0)) &&
     echo '  All requested packages are already installed.'
 fi
 
+# User Flatpaks need no sudo. Run system Flatpak changes via sudo so they
+# share the installer’s authentication instead of opening a Polkit prompt.
+run_flatpak() {
+    local scope=$1
+    shift
+    if [[ $scope == system ]]; then run sudo flatpak "$@"; else run flatpak "$@"; fi
+}
+
+if ! $dry_run; then
+    needs_sudo=$force
+    if ((${#native[@]} + ${#foreign[@]} + ${#package_removals[@]} +
+         ${#mark_explicit[@]} + ${#mark_dependency[@]} + ${#system_flatpak_removals[@]})); then
+        needs_sudo=true
+    fi
+    if $wants_dragonfly && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then needs_sudo=true; fi
+    for entry in "${flatpaks[@]}"; do
+        if [[ $entry == 'system '* ]]; then needs_sudo=true; break; fi
+    done
+    if $needs_sudo; then
+        source "$repo_dir/scripts/sudo-session.sh"
+        start_sudo_session
+    fi
+fi
+
 pacman_operation=-S
 pacman_dependency_options=()
 if $force; then
@@ -257,7 +281,7 @@ if $force; then
     pacman_dependency_options=(-dd)
 fi
 if $force || ((${#native[@]})); then
-    if ! run sudo pacman "$pacman_operation" "${pacman_dependency_options[@]}" --needed -- "${native[@]}"; then
+    if ! run sudo pacman "$pacman_operation" "${pacman_dependency_options[@]}" --needed --noconfirm -- "${native[@]}"; then
         if ! $force; then
             echo 'If pacman reported a version conflict, a full system upgrade may resolve it. See --help for the force option and its effect on dependency checks.' >&2
         fi
@@ -270,7 +294,7 @@ for package in "${foreign[@]}"; do
     if pacman -Qq "$package" >/dev/null 2>&1; then continue; fi
     case "$package" in
         sonora-bin)
-            run "$repo_dir/install-sonora.sh" || failed=1 ;;
+            run "$repo_dir/install-sonora.sh" --noconfirm || failed=1 ;;
         musescore-vst3-host)
             if $dry_run; then
                 echo 'Would build packages/musescore-vst3-host/PKGBUILD'
@@ -279,17 +303,17 @@ for package in "${foreign[@]}"; do
                 trap 'rm -r -- "$build_dir"' EXIT
                 cp -- "$repo_dir/packages/musescore-vst3-host/PKGBUILD" "$build_dir/" || exit 1
                 cd -- "$build_dir" || exit 1
-                makepkg --syncdeps --install --needed
+                makepkg --syncdeps --install --needed --noconfirm
             ); then
                 failed=1
             fi ;;
         *)
             if command -v yay >/dev/null; then
-                run yay -S --needed -- "$package" || failed=1
+                run yay -S --needed --noconfirm -- "$package" || failed=1
             elif command -v paru >/dev/null; then
-                run paru -S --needed -- "$package" || failed=1
+                run paru -S --needed --noconfirm -- "$package" || failed=1
             elif $dry_run; then
-                run yay -S --needed -- "$package"
+                run yay -S --needed --noconfirm -- "$package"
             else
                 printf 'Missing %s. Install an AUR helper or supply the original package.\n' "$package" >&2
                 failed=1
@@ -300,7 +324,7 @@ done
 # Install the selected VST3 provider before pacman resolves the reverb's dependency.
 if $wants_dragonfly && $wants_local_vst3_host && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then
     if $dry_run || pacman -Qq musescore-vst3-host >/dev/null 2>&1; then
-        run sudo pacman -S "${pacman_dependency_options[@]}" --needed -- dragonfly-reverb-vst3 || failed=1
+        run sudo pacman -S "${pacman_dependency_options[@]}" --needed --noconfirm -- dragonfly-reverb-vst3 || failed=1
     else
         echo 'Install musescore-vst3-host before reloading Dragonfly Reverb.' >&2
         failed=1
@@ -311,10 +335,10 @@ for entry in "${flatpaks[@]}"; do
     read -r scope remote ref <<< "$entry"
     if flatpak info "--$scope" "$ref" >/dev/null 2>&1; then continue; fi
     if [[ $remote == flathub ]]; then
-        run flatpak remote-add "--$scope" --if-not-exists flathub \
+        run_flatpak "$scope" remote-add "--$scope" --if-not-exists flathub \
             https://flathub.org/repo/flathub.flatpakrepo || { failed=1; continue; }
     fi
-    run flatpak install "--$scope" "$remote" "$ref" || failed=1
+    run_flatpak "$scope" install --noninteractive "--$scope" "$remote" "$ref" || failed=1
 done
 
 if ((failed)); then
@@ -325,17 +349,17 @@ if $dry_run; then exit 0; fi
 
 plan_removals apply
 if ((${#package_removals[@]})); then
-    sudo pacman -Ru -- "${package_removals[@]}"
+    sudo pacman -Ru --noconfirm -- "${package_removals[@]}"
 fi
 if ((${#user_flatpak_removals[@]})); then
-    flatpak uninstall --user -- "${user_flatpak_removals[@]}"
+    run_flatpak user uninstall --noninteractive --user -- "${user_flatpak_removals[@]}"
 fi
 if ((${#system_flatpak_removals[@]})); then
-    flatpak uninstall --system -- "${system_flatpak_removals[@]}"
+    run_flatpak system uninstall --noninteractive --system -- "${system_flatpak_removals[@]}"
 fi
 
-# A cancelled package-manager confirmation can return success. Recheck before
-# changing install reasons, so a declined removal stays visible on the next run.
+# Verify removals before changing install reasons so remaining packages are
+# still reported as differences if a removal did not take effect.
 plan_removals apply
 if ((${#package_removals[@]} + ${#user_flatpak_removals[@]} + ${#system_flatpak_removals[@]})); then
     echo 'Some unlisted packages or Flatpak apps remain. Rerun sync to review them.' >&2

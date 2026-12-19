@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./install-sonora.sh [--tag TAG] [--build-only]
+Usage: ./install-sonora.sh [--tag TAG] [--build-only] [--noconfirm]
 
 Downloads the latest stable Falconbird18/Sonora release by default.
   --tag TAG      Install a particular GitHub release (for example V1.2.2).
@@ -19,6 +19,7 @@ EOF
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 tag=''
 build_only=false
+install_options=()
 while (($#)); do
     case "$1" in
         --tag)
@@ -27,6 +28,7 @@ while (($#)); do
             [[ -n $tag ]] || die '--tag requires a nonempty release tag'
             shift 2 ;;
         --build-only) build_only=true; shift ;;
+        --noconfirm) install_options+=(--noconfirm); shift ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown option: $1 (see --help)" ;;
     esac
@@ -148,7 +150,7 @@ EOF
 if "$build_only"; then
     PKGDEST="$cache" makepkg --cleanbuild --force
 else
-    PKGDEST="$cache" makepkg --cleanbuild --force --syncdeps --install --needed
+    PKGDEST="$cache" makepkg --cleanbuild --force --syncdeps --install --needed "${install_options[@]}"
 fi
 printf '\nSonora %s package saved in %s\n' "$version" "$cache"
 if ! "$build_only"; then

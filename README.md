@@ -70,15 +70,17 @@ Optional dependencies you want should have their own entries. From the repo root
 ./reload-packages.sh
 ```
 
-Reload lists the packages and Flatpaks it will request before making changes.
-Pacman shows the resolved transaction, including upgrades or replacements, for
-confirmation. If an install fails with a dependency version conflict, retry
-with `./install.sh sync --force` or `./reload-packages.sh --force`. Force mode
-refreshes the repository databases and requests the missing packages alongside a
-full system upgrade. It passes `-dd` to pacman to skip all dependency checks.
-Pacman still asks for confirmation. Review removals carefully because packages
-can be left without dependencies they need. Add `--dry-run` to preview the requested changes without refreshing databases
-or installing anything.
+The installer runs without package confirmation prompts after you select a
+setup mode. When system changes are needed, it authenticates with sudo once
+and refreshes the normal sudo session while it runs. Use `--dry-run` to review
+the plan before applying it. The reload lists requested installs and removal
+candidates.
+
+If an install fails with a dependency version conflict, you can run
+`./install.sh sync --force` or `./reload-packages.sh --force`. Force mode refreshes
+the repository databases and includes a full system upgrade. It passes `-dd`
+to pacman to skip all dependency checks during installation, which can leave
+packages without dependencies they need.
 
 Reload reconciles installed software with the manifest. After installation
 succeeds, it removes unlisted explicitly installed pacman packages and unlisted
@@ -93,8 +95,7 @@ The same manifest produces the same shared explicitly installed packages and
 Flatpak apps on both computers. EndeavourOS-only entries apply only there, and
 local entries can differ between computers.
 Package versions, installed dependencies, and runtimes can differ. Reload
-verifies the resulting selections and reports a mismatch if a removal was
-declined. Run `./reload-packages.sh --check` on each computer to verify its
+verifies the resulting selections and reports a mismatch if a removal did not take effect. Run `./reload-packages.sh --check` on each computer to verify its
 selections without changing anything.
 
 Review the removal preview on each computer before applying it. List any
