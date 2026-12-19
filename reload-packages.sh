@@ -29,6 +29,16 @@ run() {
     fi
 }
 
+os_id=$(
+    unset ID
+    if [[ -r /etc/os-release ]]; then
+        source /etc/os-release
+    elif [[ -r /usr/lib/os-release ]]; then
+        source /usr/lib/os-release
+    fi
+    printf '%s' "${ID:-}"
+)
+
 command -v pacman >/dev/null || { echo 'This command requires pacman.' >&2; exit 1; }
 installed_packages=$(pacman -Qq)
 declare -A installed=()
@@ -43,8 +53,14 @@ while read -r kind name remote ref extra || [[ -n $kind ]]; do
     ((line_number += 1))
     case "$kind" in
         ''|\#*) continue ;;
-        repo|foreign)
+        repo|endeavouros|foreign)
             if [[ $name =~ ^[a-zA-Z0-9@_+.][a-zA-Z0-9@_+.-]*$ && -z $remote ]]; then
+                if [[ $kind == endeavouros ]]; then
+                    if [[ $os_id == endeavouros && ! ${installed[$name]+present} ]]; then
+                        native+=("endeavouros/$name")
+                    fi
+                    continue
+                fi
                 if [[ $kind == foreign && $name == musescore-vst3-host ]]; then
                     wants_local_vst3_host=true
                 fi

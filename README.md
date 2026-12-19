@@ -32,9 +32,11 @@ On a fully updated Arch installation, run the commands you need as your normal u
 | Copy only the wallpapers | `./install.sh wallpapers` |
 | Choose full setup, package sync, or configuration sync | `./install.sh` |
 
-The desktop and configs commands detect the hardware and keep any existing
-display layout. Use the interactive guide to pick another profile or select
-automatic display settings.
+The installer asks for the device first, then the setup mode. Choose
+**Surface Pro 11** or **HP Pavilion 15** to apply its saved display profile, or
+**Auto** to let Hyprland choose preferred modes and scaling. The standalone
+`configs` command uses the detected device profile. The `desktop` command
+preserves an existing display layout.
 
 The saved **HP Pavilion 15-eh3xxx** profile captures the active internal display:
 1920×1080 at 60.164 Hz, 100% scaling, position 0×0, no rotation, SDR/sRGB,
@@ -42,7 +44,7 @@ The saved **HP Pavilion 15-eh3xxx** profile captures the active internal display
 profile keeps its 2880×1920 at 120 Hz, 200%, HDR layout in
 `profiles/surface-outputs.lua`. Both allow additional monitors to use preferred
 modes. Other uses automatic resolution and scaling. Keeping a layout uses the
-selected device defaults if no installed display configuration exists.
+detected device defaults if no installed display configuration exists.
 
 Shared setup never builds a kernel. Run
 `Surface-11-pro/install-surface11.sh` separately **only on the supported Intel
@@ -52,9 +54,9 @@ reproducibility, checks, and calibration limitations.
 
 ### Installer modes
 
-- **Full setup** installs missing packages from `packages.conf`, then applies shared settings and the configuration options you select.
-- **Sync packages only** runs the package reload script.
-- **Sync configuration only** applies shared settings and offers to copy wallpapers. It skips package installation.
+- **Full setup** installs missing packages from `packages.conf`, then applies configuration and runs the setup steps.
+- **Sync packages only** runs the package reload script and leaves configuration untouched.
+- **Sync configuration only** applies the display profile, dotfiles, wallpapers, and setup for installed software. It skips package installation.
 
 ### Reload the Surface package setup
 
@@ -75,8 +77,14 @@ drivers and firmware, and use `--config FILE` with a machine-specific copy if
 needed. Enable the pacman repositories that supply your chosen packages and
 fully update the system before installing them.
 
-Use `repo NAME` for a package in a configured pacman repository and
-`foreign NAME` for a package outside those repositories. Reload handles Sonora
+Use `repo NAME` for packages shared between computers. Use `endeavouros NAME`
+for packages from the EndeavourOS repository, such as `endeavouros eos-hooks`.
+Reload reads the distribution ID from `os-release` and skips these entries on
+Arch and other distributions. On Arch, set up yay or paru separately if you
+want to install the manifest's foreign packages.
+
+Use `foreign NAME` for a package outside the configured pacman repositories.
+Reload handles Sonora
 and the local MuseScore VST3 package with their existing build recipes. It uses
 yay or paru for other foreign packages. Packages unavailable through those
 helpers need their original installer or package archive.
@@ -92,7 +100,8 @@ in `packages/`. Full setup and package sync use `packages.conf`.
 
 Append `--dry-run` to preview a command, for example
 `./install.sh --dry-run`. Use `./install.sh --yes` to run full setup with the
-default configuration options, or `./install.sh --help` to see all commands. If input ends during guided setup, it cancels before making changes.
+detected display profile and skip both prompts, or run `./install.sh --help`
+to see all commands. If input ends during guided setup, it cancels before making changes.
 
 Missing AUR packages are built with paru or yay; if neither exists, the script
 builds paru first as the normal user. The desktop group uses Arch's `hyprland`
@@ -222,16 +231,16 @@ git pull --ff-only
 ./install.sh configs
 ```
 
-The `configs` command preserves the current display layout and skips package installation,
-services, keyd and plugin scanning. Use the guided setup’s Display step to
-restore a saved profile.
+The `configs` command applies the detected display profile and configures
+installed software. To choose another profile, run `./install.sh` and select
+the device and **Sync configuration only**.
 
 The installer links `~/.config/hypr/dms` to `.config/hypr/dms` in the checkout.
 When DMS saves a Hyprland setting, its Lua file is updated directly in the
 checkout. Review those edits with `git diff -- .config/hypr/dms` and commit the
 ones you want to share. Display changes go to the Git-ignored `outputs.lua`,
-so each laptop should use its own checkout. The Display step seeds that file
-from the live layout or the selected profile.
+so each laptop should use its own checkout. Full setup and configuration sync
+seed that file from the device profile or the automatic display settings.
 
 On first sync, the checkout supplies shared files that exist in both places.
 The previous live directory is backed up, and files present only in the live

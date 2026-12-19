@@ -91,8 +91,13 @@ esac
 source "$REPO_DIR/scripts/setup-menu.sh"
 if [[ $SETUP == guided ]]; then
     configure_setup
+fi
+source "$REPO_DIR/profiles/$PROFILE.sh"
+if [[ $SETUP == guided || $SETUP == configs ]]; then
+    DISPLAY_SETTINGS=$PROFILE_DISPLAY
+    INSTALL_PRINTING=true
+    if [[ $SETUP == configs ]]; then CONFIGS_ONLY=true; fi
 else
-    source "$REPO_DIR/profiles/$PROFILE.sh"
     DISPLAY_SETTINGS=keep
     INSTALL_DESKTOP=false INSTALL_CONFIGS=false INSTALL_SCREEN_SHARING=false
     INSTALL_KEYD=false INSTALL_MUSESCORE=false INSTALL_MUSESCORE_REVERB=false
@@ -100,7 +105,6 @@ else
     APP_GROUPS=()
     case "$SETUP" in
         desktop) INSTALL_DESKTOP=true INSTALL_CONFIGS=true INSTALL_WALLPAPERS=true ;;
-        configs) CONFIGS_ONLY=true INSTALL_CONFIGS=true INSTALL_MUSESCORE=true INSTALL_WALLPAPERS=true ;;
         apps) APP_GROUPS=("${args[@]}") ;;
         sharing) INSTALL_SCREEN_SHARING=true ;;
         printing) INSTALL_PRINTING=true ;;
@@ -283,7 +287,6 @@ if ! $CONFIGS_ONLY; then
         heading 'Syncing packages from packages.conf'
         "${PACKAGE_RELOAD[@]}"
         if ! $DRY_RUN; then
-            enable_package_services
             if pacman -Q audacity4-bin >/dev/null 2>&1; then
                 INSTALL_AUDACITY_LAUNCHER=true
             fi
@@ -291,6 +294,18 @@ if ! $CONFIGS_ONLY; then
     else
         install_packages
     fi
+fi
+if [[ $SETUP == guided || $SETUP == configs ]] && ! $DRY_RUN; then
+    if ! command -v dms >/dev/null; then INSTALL_DESKTOP=false; fi
+    if ! command -v keyd >/dev/null; then INSTALL_KEYD=false; fi
+    if ! pacman -Qq cups avahi >/dev/null 2>&1; then INSTALL_PRINTING=false; fi
+    if ! pacman -Qq dragonfly-reverb-vst3 >/dev/null 2>&1 || [[ ! -x /usr/bin/mscore ]]; then
+        INSTALL_MUSESCORE_REVERB=false
+    fi
+    if pacman -Qq pipewire pipewire-pulse wireplumber >/dev/null 2>&1; then
+        systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service
+    fi
+    if $INSTALL_DESKTOP; then systemctl --user enable dms.service; fi
 fi
 if $INSTALL_DESKTOP; then
     heading 'Restoring DMS plugins'
@@ -333,6 +348,8 @@ if $INSTALL_CONFIGS; then
     if $DRY_RUN; then
         printf 'Would set up the Hyprland resize plugin at %s\n' "$resize_plugin"
         if ! $CONFIGS_ONLY; then echo 'Would install its pacman rebuild hook.'; fi
+    elif $CONFIGS_ONLY && { ! command -v c++ >/dev/null || ! pkg-config --exists hyprland json-c; }; then
+        echo 'Skipping the Hyprland resize plugin build. Its build dependencies are missing.'
     else
         bash "$REPO_DIR/Surface-11-pro/input/update-hyprland-plugins.sh" "$plugin_action" window-resize "$resize_plugin"
     fi
