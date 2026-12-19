@@ -55,24 +55,40 @@ These groups are curated from the apps installed on the HP. Desktop, MuseScore,
 and the first four app groups default to **yes**; Gaming defaults to **no**.
 Each group can be declined independently.
 
-| Group | Included apps and tools |
-| --- | --- |
-| Desktop | Hyprland/DMS, Kitty, Fish, Starship, Dolphin, Ark, clipboard and screenshot tools, portals, Bluetooth tools, fonts, icon/cursor themes |
-| MuseScore | Official package-managed MuseScore, Dragonfly VST3 reverbs, Muse Sounds Manager, ALSA/PipeWire bridges |
-| Everyday | Firefox, Chromium, Thunderbird, Discord, VLC, Spotify, Spicetify, FreeTube, Proton Pass and Authenticator |
-| Productivity | LibreOffice, Okular, calculator, calendar, Anki, Zotero, Super Productivity, scanning and printer tools |
-| Creative | GIMP, Inkscape, Krita, Kdenlive, HandBrake, Darktable, Blender, Audacity 4, LMMS, LilyPond, Scribus, Picard |
-| Development | Zed, Neovim, Git tools, Node, pnpm, Yarn, Python tools, Rustup, CMake, Doxygen, Docker, Godot, Android Studio |
-| Gaming | Luanti, Wine, Wine Mono, Winetricks |
+### Reload the Surface package setup
 
-Edit the plain package lists in `packages/` to change shared app defaults. Each
-group has a `.repo` list for pacman and an `.aur` list for paru/yay. The installer
-uses `--needed` and skips installed AUR packages. Additional desktop
-environments, recovery tools, hardware drivers and bootloaders are excluded.
-Docker and printing system services are not enabled automatically; installing
-their clients does not grant privileged group membership. Rustup and Android
-Studio may need first-launch SDK/toolchain setup. Spicetify is installed but the
-script does not run its theme modification commands. Sonora remains separate.
+[`packages.conf`](packages.conf) lists packages marked explicitly installed on
+the Surface and its Flatpak apps. Add the packages and apps you want. Pacman,
+yay or paru, and Flatpak resolve dependencies and runtimes during reload.
+Optional dependencies you want should have their own entries. From the repo root:
+
+```bash
+./reload-packages.sh --dry-run
+./reload-packages.sh
+```
+
+Reload installs missing entries and can be rerun. Removing a line removes it
+from the desired package list. Reload does not uninstall existing packages or
+pin versions. On a second Arch-based computer, review the Surface-specific
+drivers and firmware, and use `--config FILE` with a machine-specific copy if
+needed. Enable the pacman repositories that supply your chosen packages and
+fully update the system before installing them.
+
+Use `repo NAME` for a package in a configured pacman repository and
+`foreign NAME` for a package outside those repositories. Reload handles Sonora
+and the local MuseScore VST3 package with their existing build recipes. It uses
+yay or paru for other foreign packages. Packages unavailable through those
+helpers need their original installer or package archive.
+
+Use `flatpak SCOPE REMOTE APP_ID` for an app, where the scope is `user` or
+`system`. Append `//BRANCH` to select a branch explicitly. Reload adds
+Flathub as needed. Set up other remotes such as `ladybird` first, or install the
+original bundle for a ref whose origin has no remote URL, such as
+`ai.storyteller.stencilcraft.nightly`.
+
+The guided installer still uses the smaller group lists in `packages/`.
+Those lists contain only packages found on the Surface. Use the manifest and
+reload command to reproduce your selected packages and apps.
 
 Append `--dry-run` to preview a command, for example
 `./install.sh desktop --dry-run`. Use `./install.sh --yes` to run the guided
@@ -80,9 +96,8 @@ setup with its full set of suggested defaults, or `./install.sh --help` to see
 all commands. If input ends during guided setup, it cancels before making changes.
 
 Missing AUR packages are built with paru or yay; if neither exists, the script
-builds paru first as the normal user. The desktop uses Arch's `hyprland` package
-and its repository dependencies, including `dux-shell` from Arch Extra. An installed
-provider such as `dux-shell-git` satisfies that dependency. Initial setup needs
+builds paru first as the normal user. The desktop group uses Arch's `hyprland`
+package and the Surface's installed `dux-shell-git` provider. Initial setup needs
 internet and can take time to compile/download, especially creative/development
 apps. Sudo authentication is still required for system changes. Conflicting or
 architecture-incompatible packages may need manual resolution. Run

@@ -1,7 +1,6 @@
 # Desktop applications; one Arch package per line.
 hyprland
 json-c
-dux-shell
 kitty
 fish
 starship

@@ -1,4 +1,5 @@
 # Desktop applications; one Arch package per line.
+dux-shell-git
 bibata-cursor-theme-bin
 cast-helper
 doubletake-bin

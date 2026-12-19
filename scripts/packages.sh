@@ -2,10 +2,6 @@
 read_package_group() {
     local group=$1 package
     while read -r package; do
-        # Preserve an installed Dux Shell provider such as dux-shell-git.
-        if [[ $package == dux-shell ]] && pacman -T "$package" >/dev/null 2>&1; then
-            continue
-        fi
         [[ -z $package || $package == \#* ]] || PACKAGES+=("$package")
     done < "$REPO_DIR/packages/$group.repo"
     while read -r package; do

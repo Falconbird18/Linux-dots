@@ -1,7 +1,5 @@
 # Everyday applications; one Arch package per line.
 zen-browser-bin
 spotify
-spicetify-bin
+spicetify-cli
 freetube-bin
-proton-pass-bin
-proton-authenticator-bin
