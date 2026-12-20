@@ -106,11 +106,16 @@ missing packages without refreshing and upgrading the system.
 ./reload.sh
 ```
 
-If an AUR build fails, reload prints the failing package and continues with
-other app updates. The overall command reports failure so you can address it.
-Yay’s exit status alone is generic. The build error above the status usually
-identifies the cause. Local packages and locally installed Flatpak apps remain
-outside app updates.
+If an AUR package fails, reload finishes the other installs and retries it
+once. Remaining failures are reported by package name. Yay’s exit status
+alone is generic. The lines above it usually show the cause.
+
+During the Dux Search migration, reload can remove the obsolete `dsearch-bin`
+package and retry `dux-search-bin` when pacman reports that specific conflict.
+Pacman checks dependencies before removing it. No other package is removed by
+this migration.
+
+Local packages and locally installed Flatpak apps remain outside app updates.
 
 If a DMS transition fails with `conflicting files` for `dms.debug` or
 `dms-greeter.debug`, check which packages own them:

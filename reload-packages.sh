@@ -93,6 +93,7 @@ fi
 declare -A desired_packages=() remote_urls=()
 declare -a native=() selected_drivers=() drivers=() foreign=() flatpaks=() flatpak_updates=() desired_flatpaks=() local_flatpaks=()
 declare -a declared_remotes=() missing_remotes=()
+keep_dsearch=false
 wants_local_vst3_host=false
 wants_dragonfly=false
 read_package_file() {
@@ -109,6 +110,7 @@ read_package_file() {
             repo|endeavouros|foreign|driver|local)
                 if [[ $name =~ ^[a-zA-Z0-9@_+.][a-zA-Z0-9@_+.-]*$ && -z $remote ]]; then
                     if [[ $kind == local ]]; then
+                        if [[ $name == dsearch-bin ]]; then keep_dsearch=true; fi
                         continue
                     fi
                     if is_host_package "$name"; then
@@ -307,6 +309,10 @@ if ((${#foreign[@]})); then
         printf '  Install foreign package %s\n' "${foreign[@]}"
     fi
 fi
+if [[ ${desired_packages[dux-search-bin]+present} && ${installed[dsearch-bin]+present} &&
+      ! ${desired_packages[dsearch-bin]+present} ]] && ! $keep_dsearch; then
+    echo '  Replace dsearch-bin with dux-search-bin if pacman reports the known Dux Search conflict.'
+fi
 if ((${#missing_remotes[@]})); then
     printf '  Add Flatpak remote %s\n' "${missing_remotes[@]}"
 fi
@@ -363,7 +369,26 @@ fi
 
 if $update; then ensure_yay "$dry_run"; fi
 
+install_foreign_package() {
+    local package=$1 log status=0
+    if $dry_run || [[ $package != dux-search-bin ]] || $keep_dsearch ||
+        [[ ${desired_packages[dsearch-bin]+present} ]] ||
+        ! pacman -Qq -- dsearch-bin >/dev/null 2>&1; then
+        run yay -S --needed --noconfirm -- "$package"
+        return
+    fi
+    log=$(mktemp) || return
+    LC_ALL=C yay -S --needed --noconfirm -- "$package" 2>&1 | tee "$log" || status=$?
+    if ((status)) && grep -Eq 'dux-search-bin-[^ ]+ and dsearch-bin-[^ ]+ are in conflict \(dsearch\)' "$log"; then
+        migrate_dsearch=true
+    fi
+    rm -f -- "$log"
+    return "$status"
+}
+
 failed=0
+migrate_dsearch=false
+retry_foreign=()
 failed_foreign=()
 for package in "${foreign[@]}"; do
     if ! $update && pacman -Qq "$package" >/dev/null 2>&1; then continue; fi
@@ -383,13 +408,9 @@ for package in "${foreign[@]}"; do
                 failed=1
             fi ;;
         *)
-            if run yay -S --needed --noconfirm -- "$package"; then
-                continue
-            else
-                status=$?
-                printf 'yay failed for %s (exit %d). See the build output above.\n' "$package" "$status" >&2
-                failed_foreign+=("$package")
-                failed=1
+            if ! install_foreign_package "$package"; then
+                printf 'Deferring %s until the other package installs have run.\n' "$package" >&2
+                retry_foreign+=("$package")
             fi ;;
     esac
 done
@@ -422,6 +443,27 @@ done
 for entry in "${flatpak_updates[@]}"; do
     read -r scope ref <<< "$entry"
     run_flatpak "$scope" update --noninteractive "--$scope" "$ref" || failed=1
+done
+
+for package in "${retry_foreign[@]}"; do
+    if [[ $package == dux-search-bin ]] && $migrate_dsearch &&
+        pacman -Qq -- dsearch-bin >/dev/null 2>&1; then
+        echo 'Replacing the obsolete dsearch-bin package with dux-search-bin.'
+        if ! sudo pacman -R --noconfirm -- dsearch-bin; then
+            echo 'Pacman could not remove dsearch-bin safely. Resolve the dependency it reported and retry.' >&2
+            failed_foreign+=("$package")
+            failed=1
+            continue
+        fi
+    fi
+    if run yay -S --needed --noconfirm -- "$package"; then
+        continue
+    else
+        status=$?
+        printf 'yay failed for %s after retry (exit %d). See the build output above.\n' "$package" "$status" >&2
+        failed_foreign+=("$package")
+        failed=1
+    fi
 done
 
 if ((${#failed_foreign[@]})); then
