@@ -21,7 +21,7 @@ usage() {
 Usage: ./install.sh [setup|desktop|sync|configs|apps GROUP...|sharing|printing|keyboard|musescore|wallpapers] [--dry-run] [--yes] [--force]
   setup       Choose full setup, package sync, or configuration sync (default)
   desktop     Install the desktop, sync shared settings, and copy wallpapers
-  sync        Reconcile installed packages with packages.conf
+  sync        Install missing shared packages and sync Flatpak apps
   configs     Sync shared settings and wallpapers, including MuseScore settings
   apps        Install groups: everyday productivity creative development gaming
   sharing     Install Miracast and WayVNC and configure the Miracast firewall
@@ -30,7 +30,7 @@ Usage: ./install.sh [setup|desktop|sync|configs|apps GROUP...|sharing|printing|k
   musescore   Install MuseScore, audio settings, and Dragonfly reverbs
   wallpapers  Copy the bundled wallpapers
   --dry-run   Preview changes
-  --force     Upgrade the system with pacman dependency checks disabled
+  --force     Retry shared app packages during full setup or package sync
   --yes       Accept detected settings and suggested defaults in guided setup
   --help      Show help
 
@@ -86,16 +86,16 @@ for dir in "$HOME" "$CONFIG_HOME" "$DATA_HOME" "$STATE_HOME"; do
     [[ $dir == /* ]] || { echo "Expected an absolute path: $dir" >&2; exit 1; }
 done
 [[ -d $REPO_DIR/.config ]] || { echo 'Missing .config in checkout.' >&2; exit 1; }
-model=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
-case "$model" in
-    *Surface*Pro*11*) PROFILE=surface ;;
-    *HP*Pavilion*15*) PROFILE=hp ;;
-    *) PROFILE=other ;;
-esac
+source "$REPO_DIR/scripts/hardware-profile.sh"
+PROFILE=$(detect_device_profile)
+if [[ $PROFILE == auto ]]; then PROFILE=other; fi
 source "$REPO_DIR/scripts/setup-menu.sh"
 if [[ $SETUP == guided ]]; then
     configure_setup
 fi
+reload_profile=$PROFILE
+if [[ $reload_profile == other ]]; then reload_profile=auto; fi
+PACKAGE_RELOAD+=(--device "$reload_profile")
 source "$REPO_DIR/profiles/$PROFILE.sh"
 if [[ $SETUP == guided || $SETUP == configs ]]; then
     DISPLAY_SETTINGS=$PROFILE_DISPLAY

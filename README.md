@@ -76,40 +76,52 @@ and refreshes the normal sudo session while it runs. Use `--dry-run` to review
 the plan before applying it. The reload lists requested installs and removal
 candidates.
 
-If an install fails with a dependency version conflict, you can run
-`./install.sh sync --force` or `./reload-packages.sh --force`. Force mode refreshes
-the repository databases and includes a full system upgrade. It passes `-dd`
-to pacman to skip all dependency checks during installation, which can leave
-packages without dependencies they need.
+Native package sync is additive. It installs missing shared packages with
+pacman’s dependency checks enabled. Unlisted pacman packages and their install
+reasons are left in place. Bootloaders, kernels, initramfs tools, storage tools,
+firmware, and CPU microcode belong to each machine’s OS installation. The shared
+manifest records the Surface’s system packages as optional `local` entries.
+Use `./install.sh sync --force --dry-run` to preview a retry that also considers
+already-installed shared repository apps. `--force` keeps `--needed` and
+dependency checks enabled. It does not refresh databases, run a system upgrade,
+or retarget installed base tools and drivers. Resolve conflicts that require
+changing system packages through the distribution’s package manager.
 
-Reload reconciles installed software with the manifest. After installation
-succeeds, it removes unlisted explicitly installed pacman packages and unlisted
-Flatpak apps. Pacman retains packages required by remaining software, and
-reload keeps dependency-installed pacman packages and Flatpak runtimes.
-Reload marks manifest packages as explicitly installed and marks unlisted
-packages that must stay as dependencies. Removals are previewed and then
-recalculated against the updated system. Pacman checks removal dependencies
-even in force mode.
+Flatpak sync still removes unlisted apps after the required packages and apps
+are installed. Flatpak runtimes are kept. Run `./reload-packages.sh --check` to
+verify required packages and Flatpak selections without making changes. Two
+computers can use the same shared app selections while retaining their own
+system packages.
 
-The same manifest produces the same shared explicitly installed packages and
-Flatpak apps on both computers. EndeavourOS-only entries apply only there, and
-local entries can differ between computers.
-Package versions, installed dependencies, and runtimes can differ. Reload
-verifies the resulting selections and reports a mismatch if a removal did not take effect. Run `./reload-packages.sh --check` on each computer to verify its
-selections without changing anything.
+### Base packages and machine drivers
 
-Review the removal preview on each computer before applying it. List any
-machine-specific bootloader, kernel, or other packages you want to keep. Use
-`./reload-packages.sh --config FILE` for a machine-specific manifest. Enable
-the pacman repositories that supply your chosen packages and fully update the
-system before installing them.
+[`packages/base.conf`](packages/base.conf) lists common Linux-dots tooling.
+[`packages.conf`](packages.conf) lists shared apps. Graphics detection uses the
+actual PCI devices to select Mesa and Vulkan userspace packages for Intel and
+AMD GPUs, including on systems with more than one GPU. Reload reports a missing
+AMD or Intel microcode package for the OS administrator to review. It leaves
+kernel modules, bootloaders, initramfs and microcode to the installed OS.
+
+Put extra repository drivers in
+[`profiles/surface-drivers.conf`](profiles/surface-drivers.conf) or
+[`profiles/hp-drivers.conf`](profiles/hp-drivers.conf) using `driver PACKAGE`.
+For an individual machine, keep a separate driver list and apply it with:
+
+```bash
+./reload-packages.sh --device hp --drivers /path/to/drivers.conf --dry-run
+```
+
+The installer uses the device selected in its menu. Direct sync detects the
+device unless you pass `--device auto|surface|hp` to the reload script. Selecting
+`auto` uses hardware detection without model-specific extras. For NVIDIA and
+other graphics setups, choose the OS kernel driver separately and list any
+additional repository userspace packages with `driver PACKAGE`.
 
 Use `repo NAME` for packages shared between computers. Use `endeavouros NAME`
 for packages from the EndeavourOS repository, such as `endeavouros eos-hooks`.
 Reload reads the distribution ID from `os-release` and skips these entries on
 Arch and other distributions. On Arch, set up yay or paru separately if you
-want to install the manifest's foreign packages. Add `foreign yay` or
-`foreign paru` to your Arch manifest to keep that helper across reloads.
+want to install the manifest's foreign packages.
 
 Use `foreign NAME` for a package outside the configured pacman repositories.
 Reload builds the MuseScore VST3 package using the bundled recipe. It uses

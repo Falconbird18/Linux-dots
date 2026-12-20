@@ -21,7 +21,7 @@ choose() {
     done
 }
 configure_setup() {
-    local choice default=3
+    local choice default=3 reload_profile
     if $ACCEPT_DEFAULTS; then return; fi
 
     heading 'Tempora · Your Arch workspace'
@@ -37,7 +37,10 @@ configure_setup() {
     printf '\n  1  Full setup\n  2  Sync packages only\n  3  Sync configuration only\n'
     choose choice 'Installation' 1 '1 2 3'
     case "$choice" in
-        2) exec "${PACKAGE_RELOAD[@]}" ;;
+        2)
+            reload_profile=$PROFILE
+            if [[ $reload_profile == other ]]; then reload_profile=auto; fi
+            exec "${PACKAGE_RELOAD[@]}" --device "$reload_profile" ;;
         3) SETUP=configs ;;
     esac
 }

@@ -5,12 +5,15 @@ repo_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 manifest=$repo_dir/packages.conf
 dry_run=false
 force=false
+device=
+drivers_file=
 check=false
 usage() {
     echo 'Usage: ./reload-packages.sh [--dry-run | --check] [--force] [--config FILE]'
-    echo 'Sync packages and remove unlisted explicit packages and Flatpak apps.'
+    echo '                           [--device auto|surface|hp] [--drivers FILE]'
+    echo 'Install missing shared packages and sync Flatpak apps.'
+    echo '  --force    Retry managed app packages, including newer repository versions.'
     echo '  --check    Verify the installed selections without making changes.'
-    echo '  --force    Upgrade the system with pacman dependency checks disabled.'
 }
 
 while (($#)); do
@@ -18,14 +21,32 @@ while (($#)); do
         --dry-run) dry_run=true ;;
         --check) check=true ;;
         --force) force=true ;;
-        --config)
-            if (($# < 2)); then usage >&2; exit 2; fi
-            manifest=$2
+        --config|--device|--drivers)
+            if (($# < 2)) || [[ -z $2 ]]; then usage >&2; exit 2; fi
+            case "$1" in
+                --config) manifest=$2 ;;
+                --device) device=$2 ;;
+                --drivers) drivers_file=$2 ;;
+            esac
             shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
     shift
+done
+
+source "$repo_dir/scripts/hardware-profile.sh"
+if [[ -z $device ]]; then device=$(detect_device_profile); fi
+case "$device" in
+    auto|surface|hp) ;;
+    *) echo "Unknown device profile: $device" >&2; exit 2 ;;
+esac
+
+package_files=("$repo_dir/packages/base.conf" "$manifest")
+if [[ $device != auto ]]; then package_files+=("$repo_dir/profiles/$device-drivers.conf"); fi
+if [[ -n $drivers_file ]]; then package_files+=("$drivers_file"); fi
+for file in "${package_files[@]}"; do
+    [[ -f $file && -r $file ]] || { printf 'Cannot read package file: %s\n' "$file" >&2; exit 2; }
 done
 
 run() {
@@ -50,126 +71,125 @@ os_id=$(
 
 command -v pacman >/dev/null || { echo 'This command requires pacman.' >&2; exit 1; }
 installed_packages=$(pacman -Qq)
-declare -A installed=()
+declare -A installed=() upgradeable=()
 while read -r package; do
     if [[ -n $package ]]; then installed[$package]=1; fi
 done <<< "$installed_packages"
-declare -A desired_packages=() local_packages=() remote_urls=()
-declare -a native=() foreign=() flatpaks=() desired_flatpaks=() local_flatpaks=()
+if $force; then
+    upgrade_status=0
+    upgrades=$(pacman -Quq) || upgrade_status=$?
+    if ((upgrade_status > 1)); then exit "$upgrade_status"; fi
+    while read -r package; do
+        if [[ -n $package ]]; then upgradeable[$package]=1; fi
+    done <<< "$upgrades"
+fi
+declare -A desired_packages=() remote_urls=()
+declare -a native=() selected_drivers=() drivers=() foreign=() flatpaks=() desired_flatpaks=() local_flatpaks=()
 declare -a declared_remotes=() missing_remotes=()
 wants_local_vst3_host=false
 wants_dragonfly=false
-line_number=0
-while read -r kind name remote ref extra || [[ -n $kind ]]; do
-    ((line_number += 1))
-    case "$kind" in
-        ''|\#*) continue ;;
-        repo|endeavouros|foreign|local)
-            if [[ $name =~ ^[a-zA-Z0-9@_+.][a-zA-Z0-9@_+.-]*$ && -z $remote ]]; then
-                if [[ $kind == local ]]; then
-                    local_packages[$name]=1
-                    continue
-                fi
-                if [[ $kind == endeavouros ]]; then
-                    if [[ $os_id == endeavouros ]]; then
+read_package_file() {
+    local file=$1 mode=${2:-manifest} line_number=0 kind name remote ref extra
+    while read -r kind name remote ref extra || [[ -n $kind ]]; do
+        ((line_number += 1))
+        if [[ $mode == drivers && $kind != driver && $kind != local &&
+              -n $kind && $kind != \#* ]]; then
+            printf '%s:%s: driver files accept driver NAME or local NAME.\n' "$file" "$line_number" >&2
+            exit 2
+        fi
+        case "$kind" in
+            ''|\#*) continue ;;
+            repo|endeavouros|foreign|driver|local)
+                if [[ $name =~ ^[a-zA-Z0-9@_+.][a-zA-Z0-9@_+.-]*$ && -z $remote ]]; then
+                    if [[ $kind == local ]]; then
+                        continue
+                    fi
+                    if is_host_package "$name"; then
+                        printf '%s:%s: %s is managed by the host OS; use local %s.\n' "$file" "$line_number" "$name" "$name" >&2
+                        exit 2
+                    fi
+                    if [[ ${desired_packages[$name]+present} ]]; then continue; fi
+                    if [[ $kind == driver ]]; then
+                        selected_drivers+=("$name")
                         desired_packages[$name]=1
-                        if [[ ! ${installed[$name]+present} ]]; then native+=("endeavouros/$name"); fi
+                        if [[ ! ${installed[$name]+present} ]]; then drivers+=("$name"); fi
+                        continue
+                    fi
+                    if [[ $kind == endeavouros ]]; then
+                        if [[ $os_id == endeavouros ]]; then
+                            desired_packages[$name]=1
+                            if [[ ! ${installed[$name]+present} ]]; then native+=("endeavouros/$name"); fi
+                        fi
+                        continue
+                    fi
+                    desired_packages[$name]=1
+                    if [[ $kind == foreign && $name == musescore-vst3-host ]]; then
+                        wants_local_vst3_host=true
+                    fi
+                    if [[ $kind == repo && $name == dragonfly-reverb-vst3 ]]; then
+                        wants_dragonfly=true
+                    elif [[ $kind == repo ]]; then
+                        if [[ ! ${installed[$name]+present} ]] ||
+                        [[ $file == "$manifest" && ${upgradeable[$name]+present} ]]; then
+                            native+=("$name")
+                        fi
+                    elif [[ ! ${installed[$name]+present} ]]; then
+                        foreign+=("$name")
                     fi
                     continue
-                fi
-                desired_packages[$name]=1
-                if [[ $kind == foreign && $name == musescore-vst3-host ]]; then
-                    wants_local_vst3_host=true
-                fi
-                if [[ $kind == repo && $name == dragonfly-reverb-vst3 ]]; then
-                    wants_dragonfly=true
-                elif [[ ! ${installed[$name]+present} ]]; then
-                    if [[ $kind == repo ]]; then native+=("$name"); else foreign+=("$name"); fi
-                fi
-                continue
-            fi ;;
-        flatpak-remote)
-            if [[ $name =~ ^(user|system)$ && $remote =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ &&
-                  $ref =~ ^https://[^[:space:]]+\.flatpakrepo$ && -z $extra &&
-                  ! ${remote_urls["$name/$remote"]+present} ]]; then
-                remote_urls["$name/$remote"]=$ref
-                declared_remotes+=("$name $remote $ref")
-                continue
-            fi ;;
-        flatpak|local-flatpak)
-            # Local entries omit the remote. Both forms use the same app ref syntax.
-            if [[ $kind == local-flatpak && -z $ref ]]; then
-                ref=$remote
-                remote=
-            fi
-            if [[ $name =~ ^(user|system)$ &&
-                  $ref =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_]*/[a-zA-Z0-9_.-]+)?$ &&
-                  $ref != -* && -z $extra ]]; then
-                if [[ $kind == local-flatpak && -z $remote ]]; then
-                    local_flatpaks+=("$kind $name $ref")
+                fi ;;
+            flatpak-remote)
+                if [[ $name =~ ^(user|system)$ && $remote =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ &&
+                      $ref =~ ^https://[^[:space:]]+\.flatpakrepo$ && -z $extra &&
+                      ! ${remote_urls["$name/$remote"]+present} ]]; then
+                    remote_urls["$name/$remote"]=$ref
+                    declared_remotes+=("$name $remote $ref")
                     continue
-                elif [[ $kind == flatpak && $remote =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]; then
-                    desired_flatpaks+=("$kind $name $ref")
-                    if ! flatpak info "--$name" "$ref" >/dev/null 2>&1; then
-                        flatpaks+=("$name $remote $ref")
+                fi ;;
+            flatpak|local-flatpak)
+                # Local entries omit the remote. Both forms use the same app ref syntax.
+                if [[ $kind == local-flatpak && -z $ref ]]; then
+                    ref=$remote
+                    remote=
+                fi
+                if [[ $name =~ ^(user|system)$ &&
+                      $ref =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_]*/[a-zA-Z0-9_.-]+)?$ &&
+                      $ref != -* && -z $extra ]]; then
+                    if [[ $kind == local-flatpak && -z $remote ]]; then
+                        local_flatpaks+=("$kind $name $ref")
+                        continue
+                    elif [[ $kind == flatpak && $remote =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]; then
+                        desired_flatpaks+=("$kind $name $ref")
+                        if ! flatpak info "--$name" "$ref" >/dev/null 2>&1; then
+                            flatpaks+=("$name $remote $ref")
+                        fi
+                        continue
                     fi
-                    continue
-                fi
-            fi ;;
-    esac
-    printf '%s:%s: invalid package entry\n' "$manifest" "$line_number" >&2
-    exit 2
-done < "$manifest"
+                fi ;;
+        esac
+        printf '%s:%s: invalid package entry\n' "$file" "$line_number" >&2
+        exit 2
+    done
+}
 
-# Recompute the removal plan after installing, so new dependencies are protected.
-plan_removals() {
-    local phase=$1 explicit package entry kind scope ref full_ref apps
-    local -a candidates=()
-    local -A keep_flatpaks=() explicit_names=()
-    package_removals=()
-    mark_explicit=()
-    mark_dependency=()
+# Driver entries take precedence if the same package is also an app target.
+read_package_file 'Detected graphics' drivers < <(detect_graphics_packages /sys/bus/pci/devices)
+for file in "${package_files[@]:2}"; do read_package_file "$file" drivers < "$file"; done
+for file in "${package_files[@]:0:2}"; do read_package_file "$file" < "$file"; done
+
+# Check requested system packages before reconciling Flatpak apps.
+plan_flatpak_removals() {
+    local phase=$1 entry kind scope ref full_ref apps
+    local -A keep_flatpaks=()
     user_flatpak_removals=()
     system_flatpak_removals=()
 
     if [[ $phase == apply ]] && ((${#desired_packages[@]})); then
         if ! pacman -Qq -- "${!desired_packages[@]}" >/dev/null; then
-            echo 'Some manifest packages are missing. No removals were attempted.' >&2
+            echo 'Some manifest packages are missing. No Flatpak removals were attempted.' >&2
             return 1
         fi
     fi
-    explicit=$(pacman -Qeq)
-    while read -r package; do
-        if [[ -z $package ]]; then continue; fi
-        explicit_names[$package]=1
-        if [[ ! ${desired_packages[$package]+present} && ! ${local_packages[$package]+present} ]]; then
-            candidates+=("$package")
-        fi
-    done <<< "$explicit"
-    for package in "${!desired_packages[@]}"; do
-        if [[ ! ${explicit_names[$package]+present} ]] &&
-            { [[ $phase != preview ]] || [[ ${installed[$package]+present} ]]; }; then
-            mark_explicit+=("$package")
-        fi
-    done
-    if ((${#candidates[@]})); then
-        mark_dependency=("${candidates[@]}")
-    fi
-    if ((${#candidates[@]})); then
-        # -Ru excludes targets required by installed packages outside the transaction.
-        local removable
-        removable=$(pacman -Ru --print --print-format '%n' -- "${candidates[@]}")
-        if [[ -n $removable ]]; then
-            mapfile -t package_removals <<< "$removable"
-            local -A removable_names=()
-            for package in "${package_removals[@]}"; do removable_names[$package]=1; done
-            mark_dependency=()
-            for package in "${candidates[@]}"; do
-                if [[ ! ${removable_names[$package]+present} ]]; then mark_dependency+=("$package"); fi
-            done
-        fi
-    fi
-
     if ! command -v flatpak >/dev/null; then
         if [[ $phase == apply ]] && ((${#desired_flatpaks[@]})); then
             echo 'Flatpak is unavailable. The manifest’s apps could not be verified.' >&2
@@ -200,8 +220,7 @@ plan_removals() {
     done
 }
 
-declare -a package_removals=() user_flatpak_removals=() system_flatpak_removals=()
-declare -a mark_explicit=() mark_dependency=()
+declare -a user_flatpak_removals=() system_flatpak_removals=()
 
 plan_flatpak_remotes() {
     local entry scope remote url names
@@ -228,13 +247,12 @@ verify_selections() {
         printf 'Missing Flatpak remote: %s\n' "${missing_remotes[@]}" >&2
         return 1
     fi
-    plan_removals apply
-    if ((${#package_removals[@]} + ${#user_flatpak_removals[@]} + ${#system_flatpak_removals[@]} +
-         ${#mark_explicit[@]} + ${#mark_dependency[@]})); then
-        echo 'Installed explicitly selected packages or Flatpak apps differ from the manifest.' >&2
+    plan_flatpak_removals apply
+    if ((${#user_flatpak_removals[@]} + ${#system_flatpak_removals[@]})); then
+        echo 'Unlisted Flatpak apps remain installed.' >&2
         return 1
     fi
-    echo 'Explicit pacman packages and Flatpak apps match the manifest for this distribution.'
+    echo 'All required packages are present and Flatpak apps match the manifest.'
 }
 
 if $check; then
@@ -242,15 +260,22 @@ if $check; then
     exit
 fi
 
-plan_removals preview
+plan_flatpak_removals preview
 plan_flatpak_remotes
 if $wants_dragonfly && ! $wants_local_vst3_host && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then
     native+=(dragonfly-reverb-vst3)
 fi
-printf 'Package changes requested by %s\n' "$manifest"
-if $force; then
-    echo '  Refresh repository databases and upgrade the whole system.'
-    echo '  Warning: pacman will skip all dependency checks. This can leave installed software unusable.'
+printf 'Package changes requested by %s (device profile: %s)\n' "$manifest" "$device"
+microcode=$(recommended_microcode)
+if [[ -n $microcode && ! ${installed[$microcode]+present} ]]; then
+    printf '  Host OS recommendation: review microcode package %s. Reload leaves boot files alone.\n' "$microcode"
+fi
+if $force; then echo '  Include available upgrades for shared repository apps.'; fi
+if $dry_run && ((${#selected_drivers[@]})); then
+    printf '  Selected driver: %s\n' "${selected_drivers[@]}"
+fi
+if ((${#drivers[@]})); then
+    printf '  Install driver package %s\n' "${drivers[@]}"
 fi
 if ((${#native[@]})); then
     printf '  Install repository package %s\n' "${native[@]}"
@@ -267,22 +292,13 @@ fi
 if ((${#flatpaks[@]})); then
     printf '  Install Flatpak %s\n' "${flatpaks[@]}"
 fi
-if ((${#package_removals[@]})); then
-    printf '  Removal candidate (pacman): %s\n' "${package_removals[@]}"
-fi
-if ((${#mark_explicit[@]})); then
-    printf '  Mark as explicitly installed: %s\n' "${mark_explicit[@]}"
-fi
-if ((${#mark_dependency[@]})); then
-    printf '  Keep as a required dependency: %s\n' "${mark_dependency[@]}"
-fi
 if ((${#user_flatpak_removals[@]})); then
     printf '  Removal candidate (user Flatpak): %s\n' "${user_flatpak_removals[@]}"
 fi
 if ((${#system_flatpak_removals[@]})); then
     printf '  Removal candidate (system Flatpak): %s\n' "${system_flatpak_removals[@]}"
 fi
-if ! $force && ((${#native[@]} + ${#foreign[@]} + ${#flatpaks[@]} + ${#missing_remotes[@]} == 0)) &&
+if ((${#native[@]} + ${#drivers[@]} + ${#foreign[@]} + ${#flatpaks[@]} + ${#missing_remotes[@]} == 0)) &&
     { ! $wants_dragonfly || [[ ${installed[dragonfly-reverb-vst3]+present} ]]; }; then
     echo '  All requested packages are already installed.'
 fi
@@ -296,9 +312,8 @@ run_flatpak() {
 }
 
 if ! $dry_run; then
-    needs_sudo=$force
-    if ((${#native[@]} + ${#foreign[@]} + ${#package_removals[@]} +
-         ${#mark_explicit[@]} + ${#mark_dependency[@]} + ${#system_flatpak_removals[@]})); then
+    needs_sudo=false
+    if ((${#native[@]} + ${#drivers[@]} + ${#foreign[@]} + ${#system_flatpak_removals[@]})); then
         needs_sudo=true
     fi
     if $wants_dragonfly && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then needs_sudo=true; fi
@@ -311,17 +326,9 @@ if ! $dry_run; then
     fi
 fi
 
-pacman_operation=-S
-pacman_dependency_options=()
-if $force; then
-    pacman_operation=-Syyu
-    pacman_dependency_options=(-dd)
-fi
-if $force || ((${#native[@]})); then
-    if ! run sudo pacman "$pacman_operation" "${pacman_dependency_options[@]}" --needed --noconfirm -- "${native[@]}"; then
-        if ! $force; then
-            echo 'If pacman reported a version conflict, a full system upgrade may resolve it. See --help for the force option and its effect on dependency checks.' >&2
-        fi
+if ((${#native[@]} + ${#drivers[@]})); then
+    if ! run sudo pacman -S --needed --noconfirm -- "${native[@]}" "${drivers[@]}"; then
+        echo 'Pacman could not install the requested packages. Resolve the reported conflict before retrying.' >&2
         exit 1
     fi
 fi
@@ -361,7 +368,7 @@ done
 # Install the selected VST3 provider before pacman resolves the reverb's dependency.
 if $wants_dragonfly && $wants_local_vst3_host && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then
     if $dry_run || pacman -Qq musescore-vst3-host >/dev/null 2>&1; then
-        run sudo pacman -S "${pacman_dependency_options[@]}" --needed --noconfirm -- dragonfly-reverb-vst3 || failed=1
+        run sudo pacman -S --needed --noconfirm -- dragonfly-reverb-vst3 || failed=1
     else
         echo 'Install musescore-vst3-host before reloading Dragonfly Reverb.' >&2
         failed=1
@@ -389,10 +396,7 @@ if ((failed)); then
 fi
 if $dry_run; then exit 0; fi
 
-plan_removals apply
-if ((${#package_removals[@]})); then
-    sudo pacman -Ru --noconfirm -- "${package_removals[@]}"
-fi
+plan_flatpak_removals apply
 if ((${#user_flatpak_removals[@]})); then
     run_flatpak user uninstall --noninteractive --user -- "${user_flatpak_removals[@]}"
 fi
@@ -400,17 +404,4 @@ if ((${#system_flatpak_removals[@]})); then
     run_flatpak system uninstall --noninteractive --system -- "${system_flatpak_removals[@]}"
 fi
 
-# Verify removals before changing install reasons so remaining packages are
-# still reported as differences if a removal did not take effect.
-plan_removals apply
-if ((${#package_removals[@]} + ${#user_flatpak_removals[@]} + ${#system_flatpak_removals[@]})); then
-    echo 'Some unlisted packages or Flatpak apps remain. Rerun sync to review them.' >&2
-    exit 1
-fi
-if ((${#mark_explicit[@]})); then
-    sudo pacman -D --asexplicit -- "${mark_explicit[@]}"
-fi
-if ((${#mark_dependency[@]})); then
-    sudo pacman -D --asdeps -- "${mark_dependency[@]}"
-fi
 verify_selections
