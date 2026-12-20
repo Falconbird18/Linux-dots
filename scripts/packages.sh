@@ -9,7 +9,7 @@ read_package_group() {
     done < "$REPO_DIR/packages/$group.aur"
 }
 install_packages() {
-    local pkg helper= group
+    local pkg group
     local -a missing=() PACKAGES=() AUR_PACKAGES=()
     if [[ $SETUP == guided ]]; then PACKAGES+=(git base-devel python curl desktop-file-utils); fi
     if $INSTALL_DESKTOP; then
@@ -50,19 +50,7 @@ install_packages() {
         pacman -Q "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
     done
     if ((${#missing[@]})); then
-        for helper in paru yay; do
-            if command -v "$helper" >/dev/null; then break; fi
-            helper=
-        done
-        if [[ -z $helper ]]; then
-            local work
-            work=$(mktemp -d)
-            git clone --depth 1 https://aur.archlinux.org/paru.git "$work/paru"
-            (cd "$work/paru" && makepkg -si --needed --noconfirm)
-            rm -rf -- "$work"
-            helper=paru
-        fi
-        "$helper" -S --needed --noconfirm "${missing[@]}"
+        yay -S --needed --noconfirm "${missing[@]}"
     fi
     if $INSTALL_MUSESCORE_REVERB; then
         if ! pacman -Q musescore-vst3-host >/dev/null 2>&1; then

@@ -303,6 +303,8 @@ if ! $CONFIGS_ONLY; then
             fi
         fi
     else
+        source "$REPO_DIR/scripts/ensure-yay.sh"
+        ensure_yay "$DRY_RUN"
         source "$REPO_DIR/scripts/packages.sh"
         install_packages
     fi

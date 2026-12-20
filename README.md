@@ -62,7 +62,7 @@ reproducibility, checks, and calibration limitations.
 
 [`packages.conf`](packages.conf) lists packages marked explicitly installed on
 the Surface and its Flatpak apps. Add the packages and apps you want. Pacman,
-yay or paru, and Flatpak resolve dependencies and runtimes during reload.
+yay, and Flatpak resolve dependencies and runtimes during reload.
 Optional dependencies you want should have their own entries. From the repo root:
 
 ```bash
@@ -120,13 +120,14 @@ additional repository userspace packages with `driver PACKAGE`.
 Use `repo NAME` for packages shared between computers. Use `endeavouros NAME`
 for packages from the EndeavourOS repository, such as `endeavouros eos-hooks`.
 Reload reads the distribution ID from `os-release` and skips these entries on
-Arch and other distributions. On Arch, set up yay or paru separately if you
-want to install the manifest's foreign packages.
+Arch and other distributions. Package-installing modes check for yay first.
+When needed, they install it from a configured repository or build it from the
+AUR on plain Arch. Yay is an installer prerequisite outside the manifest.
 
 Use `foreign NAME` for a package outside the configured pacman repositories.
 Reload builds the MuseScore VST3 package using the bundled recipe. It uses
-yay or paru for other packages marked `foreign`. Packages unavailable through those
-helpers need their original installer or package archive.
+yay for other packages marked `foreign`. Packages unavailable through yay
+need their original installer or package archive.
 
 Use `flatpak SCOPE REMOTE APP_ID` for an app, where the scope is `user` or
 `system`. Append `//BRANCH` to select a branch explicitly. Reload adds
@@ -154,8 +155,7 @@ Append `--dry-run` to preview a command, for example
 detected display profile and skip both prompts, or run `./install.sh --help`
 to see all commands. If input ends during guided setup, it cancels before making changes.
 
-Missing AUR packages are built with paru or yay; if neither exists, the script
-builds paru first as the normal user. The desktop group uses Arch's `hyprland`
+Missing AUR packages are built with yay. The desktop group uses Arch's `hyprland`
 package and the Surface's installed `dux-shell-git` provider. Initial setup needs
 internet and can take time to compile/download, especially creative/development
 apps. Sudo authentication is still required for system changes. Conflicting or

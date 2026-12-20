@@ -242,6 +242,10 @@ plan_flatpak_remotes() {
 }
 
 verify_selections() {
+    if ! command -v yay >/dev/null; then
+        echo 'The yay prerequisite is missing. Run package sync to install it.' >&2
+        return 1
+    fi
     plan_flatpak_remotes
     if ((${#missing_remotes[@]})); then
         printf 'Missing Flatpak remote: %s\n' "${missing_remotes[@]}" >&2
@@ -299,7 +303,8 @@ if ((${#system_flatpak_removals[@]})); then
     printf '  Removal candidate (system Flatpak): %s\n' "${system_flatpak_removals[@]}"
 fi
 if ((${#native[@]} + ${#drivers[@]} + ${#foreign[@]} + ${#flatpaks[@]} + ${#missing_remotes[@]} == 0)) &&
-    { ! $wants_dragonfly || [[ ${installed[dragonfly-reverb-vst3]+present} ]]; }; then
+    { ! $wants_dragonfly || [[ ${installed[dragonfly-reverb-vst3]+present} ]]; } &&
+    command -v yay >/dev/null; then
     echo '  All requested packages are already installed.'
 fi
 
@@ -313,6 +318,7 @@ run_flatpak() {
 
 if ! $dry_run; then
     needs_sudo=false
+    if ! command -v yay >/dev/null; then needs_sudo=true; fi
     if ((${#native[@]} + ${#drivers[@]} + ${#foreign[@]} + ${#system_flatpak_removals[@]})); then
         needs_sudo=true
     fi
@@ -325,6 +331,9 @@ if ! $dry_run; then
         start_sudo_session
     fi
 fi
+
+source "$repo_dir/scripts/ensure-yay.sh"
+ensure_yay "$dry_run"
 
 if ((${#native[@]} + ${#drivers[@]})); then
     if ! run sudo pacman -S --needed --noconfirm -- "${native[@]}" "${drivers[@]}"; then
@@ -352,16 +361,7 @@ for package in "${foreign[@]}"; do
                 failed=1
             fi ;;
         *)
-            if command -v yay >/dev/null; then
-                run yay -S --needed --noconfirm -- "$package" || failed=1
-            elif command -v paru >/dev/null; then
-                run paru -S --needed --noconfirm -- "$package" || failed=1
-            elif $dry_run; then
-                run yay -S --needed --noconfirm -- "$package"
-            else
-                printf 'Missing %s. Install an AUR helper or supply the original package.\n' "$package" >&2
-                failed=1
-            fi ;;
+            run yay -S --needed --noconfirm -- "$package" || failed=1 ;;
     esac
 done
 

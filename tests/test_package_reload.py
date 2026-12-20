@@ -30,6 +30,7 @@ case "$*" in
     *) exit 99 ;;
 esac""",
                 "flatpak": """[ "$1" = list ]""",
+                "yay": "exit 99",
             }
             for name, body in tools.items():
                 executable = root / name
@@ -69,6 +70,47 @@ esac""",
             )
             self.assertEqual(result.returncode, 2)
             self.assertIn("linux-lts is managed by the host OS", result.stderr)
+
+    def test_yay_prerequisite_prefers_repository_and_skips_existing_binary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = {
+                "pacman": 'test "$*" = "-Si -- yay" && test "$YAY_REPOSITORY" = yes',
+                "sudo": """
+test "$*" = "pacman -S --needed --noconfirm -- yay" || exit 99
+printf '#!/bin/sh\nexit 0\n' > "$MOCK_ROOT/yay"
+/usr/bin/chmod +x "$MOCK_ROOT/yay"
+echo installed
+""",
+            }
+            for name, body in tools.items():
+                executable = root / name
+                executable.write_text(f"#!/bin/sh\n{body}\n")
+                executable.chmod(0o755)
+
+            env = dict(os.environ, PATH=directory, MOCK_ROOT=directory, YAY_REPOSITORY="yes")
+            command = [
+                "/usr/bin/bash", "-c", 'source "$1"; ensure_yay "$2"', "bash",
+                REPO / "scripts/ensure-yay.sh",
+            ]
+            self.assertIn(
+                "from the configured repositories",
+                subprocess.check_output([*command, "true"], env=env, text=True),
+            )
+            self.assertIn(
+                "from the AUR",
+                subprocess.check_output(
+                    [*command, "true"], env=dict(env, YAY_REPOSITORY="no"), text=True
+                ),
+            )
+            self.assertFalse((root / "yay").exists())
+            self.assertEqual(
+                subprocess.check_output([*command, "false"], env=env, text=True).strip(),
+                "installed",
+            )
+            self.assertEqual(
+                subprocess.check_output([*command, "false"], env=env, text=True), ""
+            )
 
     def test_graphics_detection_handles_hybrid_systems_and_ignores_non_gpus(self):
         with tempfile.TemporaryDirectory() as directory:
