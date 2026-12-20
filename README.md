@@ -110,24 +110,14 @@ If an AUR package fails, reload finishes the other installs and retries it
 once. Remaining failures are reported by package name. Yay’s exit status
 alone is generic. The lines above it usually show the cause.
 
-During the Dux Search migration, reload can remove the obsolete `dsearch-bin`
-package and retry `dux-search-bin` when pacman reports that specific conflict.
-Pacman checks dependencies before removing it. No other package is removed by
-this migration.
+For Dux package renames, reload reads pacman's file-conflict output and
+verifies the file owner with `pacman -Qoq`. It can remove an allowlisted
+obsolete debug package, such as `greetd-dms-greeter-bin-debug`, before retrying
+`dux-greeter-bin`. It can also migrate the obsolete standalone
+`dsearch-bin` package. Unknown or manifest-listed owners are reported for
+review. Pacman checks dependencies before each removal.
 
 Local packages and locally installed Flatpak apps remain outside app updates.
-
-If a DMS transition fails with `conflicting files` for `dms.debug` or
-`dms-greeter.debug`, check which packages own them:
-
-```bash
-pacman -Qo /usr/lib/debug/usr/bin/dms.debug /usr/lib/debug/usr/bin/dms-greeter.debug
-```
-
-If the owners are obsolete debug packages and you do not need their debugging
-symbols, remove only those verified debug packages with `sudo pacman -R` and
-rerun `./reload.sh`. If pacman reports a dependency conflict, stop and review
-it before removing anything.
 
 ### Base packages and machine drivers
 

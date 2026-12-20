@@ -93,7 +93,14 @@ fi
 declare -A desired_packages=() remote_urls=()
 declare -a native=() selected_drivers=() drivers=() foreign=() flatpaks=() flatpak_updates=() desired_flatpaks=() local_flatpaks=()
 declare -a declared_remotes=() missing_remotes=()
-keep_dsearch=false
+declare -A local_packages=()
+# Allowlisted debug-package renames. Never remove a shell or login greeter.
+declare -A debug_predecessors=(
+    [dux-search-bin]='dsearch-bin-debug dsearch-git-debug'
+    [dux-calendar-bin]='dankcalendar-bin-debug dankcalendar-git-debug'
+    [dux-greeter-bin]='greetd-dms-greeter-bin-debug greetd-dms-greeter-git-debug dms-greeter-bin-debug'
+    [dux-shell-git]='dms-shell-debug dms-shell-git-debug'
+)
 wants_local_vst3_host=false
 wants_dragonfly=false
 read_package_file() {
@@ -110,7 +117,7 @@ read_package_file() {
             repo|endeavouros|foreign|driver|local)
                 if [[ $name =~ ^[a-zA-Z0-9@_+.][a-zA-Z0-9@_+.-]*$ && -z $remote ]]; then
                     if [[ $kind == local ]]; then
-                        if [[ $name == dsearch-bin ]]; then keep_dsearch=true; fi
+                        local_packages[$name]=1
                         continue
                     fi
                     if is_host_package "$name"; then
@@ -310,7 +317,7 @@ if ((${#foreign[@]})); then
     fi
 fi
 if [[ ${desired_packages[dux-search-bin]+present} && ${installed[dsearch-bin]+present} &&
-      ! ${desired_packages[dsearch-bin]+present} ]] && ! $keep_dsearch; then
+      ! ${desired_packages[dsearch-bin]+present} && ! ${local_packages[dsearch-bin]+present} ]]; then
     echo '  Replace dsearch-bin with dux-search-bin if pacman reports the known Dux Search conflict.'
 fi
 if ((${#missing_remotes[@]})); then
@@ -369,25 +376,86 @@ fi
 
 if $update; then ensure_yay "$dry_run"; fi
 
+# Collect pacman's reported blockers. A file conflict is eligible for automatic
+# recovery only when the package database confirms the old debug package owns it.
+record_foreign_conflicts() {
+    local package=$1 log=$2 line incoming path owner actual_owner blocker allowlist
+    local file_conflict='^([^:[:space:]]+): (/.+) exists in filesystem \(owned by ([^ )]+)\)'
+    local -A candidates=()
+    local unrelated_file_conflict=false
+    allowlist=" ${debug_predecessors[$package]:-} "
+    while IFS= read -r line; do
+        if [[ $line =~ $file_conflict ]]; then
+            incoming=${BASH_REMATCH[1]}
+            path=${BASH_REMATCH[2]}
+            owner=${BASH_REMATCH[3]}
+            printf 'Pacman reports %s is owned by %s (incoming package: %s).\n' "$path" "$owner" "$incoming" >&2
+            if [[ $incoming == "$package-debug" && $path == /usr/lib/debug/* &&
+                  $allowlist == *" $owner "* ]] &&
+                actual_owner=$(pacman -Qoq -- "$path" 2>/dev/null) && [[ $actual_owner == "$owner" ]] &&
+                [[ ! ${desired_packages[$owner]+present} && ! ${local_packages[$owner]+present} ]]; then
+                candidates[$owner]=$path
+            else
+                unrelated_file_conflict=true
+            fi
+        fi
+    done < "$log"
+
+    # Search is a standalone app. Its documented runtime rename can also be
+    # migrated, provided the old package was not requested in the manifest.
+    if [[ $package == dux-search-bin && ! ${desired_packages[dsearch-bin]+present} &&
+          ! ${local_packages[dsearch-bin]+present} ]] &&
+        grep -Eq 'dux-search-bin-[^ ]+ and dsearch-bin-[^ ]+ are in conflict \(dsearch\)' "$log"; then
+        candidates[dsearch-bin]=''
+    fi
+    if ! $unrelated_file_conflict; then
+        for blocker in "${!candidates[@]}"; do
+            foreign_blockers["$package/$blocker"]=${candidates[$blocker]}
+        done
+    fi
+}
+
 install_foreign_package() {
-    local package=$1 log status=0
-    if $dry_run || [[ $package != dux-search-bin ]] || $keep_dsearch ||
-        [[ ${desired_packages[dsearch-bin]+present} ]] ||
-        ! pacman -Qq -- dsearch-bin >/dev/null 2>&1; then
+    local package=$1 log key status=0
+    if $dry_run; then
         run yay -S --needed --noconfirm -- "$package"
         return
     fi
+    for key in "${!foreign_blockers[@]}"; do
+        if [[ $key == "$package/"* ]]; then unset 'foreign_blockers[$key]'; fi
+    done
     log=$(mktemp) || return
-    LC_ALL=C yay -S --needed --noconfirm -- "$package" 2>&1 | tee "$log" || status=$?
-    if ((status)) && grep -Eq 'dux-search-bin-[^ ]+ and dsearch-bin-[^ ]+ are in conflict \(dsearch\)' "$log"; then
-        migrate_dsearch=true
-    fi
+    LC_ALL=C yay -S --needed --noconfirm --color never -- "$package" 2>&1 | tee "$log" || status=$?
+    if ((status)); then record_foreign_conflicts "$package" "$log"; fi
     rm -f -- "$log"
     return "$status"
 }
 
+remove_foreign_blockers() {
+    local package=$1 key blocker path actual_owner
+    local -a removals=()
+    for key in "${!foreign_blockers[@]}"; do
+        [[ $key == "$package/"* && ! ${removed_blockers[$key]+present} ]] || continue
+        blocker=${key#*/}
+        path=${foreign_blockers[$key]}
+        pacman -Qq -- "$blocker" >/dev/null 2>&1 || continue
+        if [[ -n $path ]]; then
+            actual_owner=$(pacman -Qoq -- "$path" 2>/dev/null) || continue
+            [[ $actual_owner == "$blocker" ]] || continue
+        fi
+        removals+=("$blocker")
+        removed_blockers[$key]=1
+    done
+    if ((${#removals[@]} == 0)); then return 1; fi
+    printf 'Removing obsolete packages before retrying %s: %s\n' "$package" "${removals[*]}"
+    if ! sudo pacman -R --noconfirm -- "${removals[@]}"; then
+        echo 'Pacman refused the removal. Its dependency checks are still enabled.' >&2
+        return 1
+    fi
+}
+
 failed=0
-migrate_dsearch=false
+declare -A foreign_blockers=() removed_blockers=()
 retry_foreign=()
 failed_foreign=()
 for package in "${foreign[@]}"; do
@@ -446,24 +514,16 @@ for entry in "${flatpak_updates[@]}"; do
 done
 
 for package in "${retry_foreign[@]}"; do
-    if [[ $package == dux-search-bin ]] && $migrate_dsearch &&
-        pacman -Qq -- dsearch-bin >/dev/null 2>&1; then
-        echo 'Replacing the obsolete dsearch-bin package with dux-search-bin.'
-        if ! sudo pacman -R --noconfirm -- dsearch-bin; then
-            echo 'Pacman could not remove dsearch-bin safely. Resolve the dependency it reported and retry.' >&2
-            failed_foreign+=("$package")
-            failed=1
-            continue
-        fi
-    fi
-    if run yay -S --needed --noconfirm -- "$package"; then
-        continue
-    else
-        status=$?
-        printf 'yay failed for %s after retry (exit %d). See the build output above.\n' "$package" "$status" >&2
-        failed_foreign+=("$package")
-        failed=1
-    fi
+    remove_foreign_blockers "$package" || true
+    if install_foreign_package "$package"; then continue; fi
+    # The runtime conflict can hide a separate split debug-package conflict.
+    # Each verified blocker may be removed at most once for this target.
+    while remove_foreign_blockers "$package"; do
+        if install_foreign_package "$package"; then continue 2; fi
+    done
+    printf 'yay failed for %s after retry. See the build output above.\n' "$package" >&2
+    failed_foreign+=("$package")
+    failed=1
 done
 
 if ((${#failed_foreign[@]})); then
