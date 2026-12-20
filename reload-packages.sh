@@ -5,13 +5,15 @@ repo_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 manifest=$repo_dir/packages.conf
 dry_run=false
 force=false
+update=false
 device=
 drivers_file=
 check=false
 usage() {
-    echo 'Usage: ./reload-packages.sh [--dry-run | --check] [--force] [--config FILE]'
+    echo 'Usage: ./reload-packages.sh [--dry-run | --check] [--force | --update] [--config FILE]'
     echo '                           [--device auto|surface|hp] [--drivers FILE]'
     echo 'Install missing shared packages and sync Flatpak apps.'
+    echo '  --update   Run a full repository upgrade and update managed AUR and Flatpak apps.'
     echo '  --force    Retry managed app packages, including newer repository versions.'
     echo '  --check    Verify the installed selections without making changes.'
 }
@@ -21,6 +23,7 @@ while (($#)); do
         --dry-run) dry_run=true ;;
         --check) check=true ;;
         --force) force=true ;;
+        --update) update=true ;;
         --config|--device|--drivers)
             if (($# < 2)) || [[ -z $2 ]]; then usage >&2; exit 2; fi
             case "$1" in
@@ -35,6 +38,10 @@ while (($#)); do
     shift
 done
 
+if $update && { $force || $check; }; then
+    echo '--update cannot be combined with --force or --check.' >&2
+    exit 2
+fi
 source "$repo_dir/scripts/hardware-profile.sh"
 if [[ -z $device ]]; then device=$(detect_device_profile); fi
 case "$device" in
@@ -84,7 +91,7 @@ if $force; then
     done <<< "$upgrades"
 fi
 declare -A desired_packages=() remote_urls=()
-declare -a native=() selected_drivers=() drivers=() foreign=() flatpaks=() desired_flatpaks=() local_flatpaks=()
+declare -a native=() selected_drivers=() drivers=() foreign=() flatpaks=() flatpak_updates=() desired_flatpaks=() local_flatpaks=()
 declare -a declared_remotes=() missing_remotes=()
 wants_local_vst3_host=false
 wants_dragonfly=false
@@ -133,7 +140,8 @@ read_package_file() {
                         [[ $file == "$manifest" && ${upgradeable[$name]+present} ]]; then
                             native+=("$name")
                         fi
-                    elif [[ ! ${installed[$name]+present} ]]; then
+                    elif [[ ! ${installed[$name]+present} ]] ||
+                        { $update && [[ $name != musescore-vst3-host && $name != sonora-bin ]]; }; then
                         foreign+=("$name")
                     fi
                     continue
@@ -162,6 +170,8 @@ read_package_file() {
                         desired_flatpaks+=("$kind $name $ref")
                         if ! flatpak info "--$name" "$ref" >/dev/null 2>&1; then
                             flatpaks+=("$name $remote $ref")
+                        elif $update; then
+                            flatpak_updates+=("$name $ref")
                         fi
                         continue
                     fi
@@ -274,6 +284,9 @@ microcode=$(recommended_microcode)
 if [[ -n $microcode && ! ${installed[$microcode]+present} ]]; then
     printf '  Host OS recommendation: review microcode package %s. Reload leaves boot files alone.\n' "$microcode"
 fi
+if $update; then
+    echo '  Run a full pacman repository upgrade, then check managed AUR packages and Flatpak apps for updates.'
+fi
 if $force; then echo '  Include available upgrades for shared repository apps.'; fi
 if $dry_run && ((${#selected_drivers[@]})); then
     printf '  Selected driver: %s\n' "${selected_drivers[@]}"
@@ -288,7 +301,11 @@ if $wants_dragonfly && $wants_local_vst3_host && [[ ! ${installed[dragonfly-reve
     echo '  Install repository package dragonfly-reverb-vst3 after its MuseScore provider.'
 fi
 if ((${#foreign[@]})); then
-    printf '  Install foreign package %s\n' "${foreign[@]}"
+    if $update; then
+        printf '  Install or update foreign package %s\n' "${foreign[@]}"
+    else
+        printf '  Install foreign package %s\n' "${foreign[@]}"
+    fi
 fi
 if ((${#missing_remotes[@]})); then
     printf '  Add Flatpak remote %s\n' "${missing_remotes[@]}"
@@ -302,7 +319,7 @@ fi
 if ((${#system_flatpak_removals[@]})); then
     printf '  Removal candidate (system Flatpak): %s\n' "${system_flatpak_removals[@]}"
 fi
-if ((${#native[@]} + ${#drivers[@]} + ${#foreign[@]} + ${#flatpaks[@]} + ${#missing_remotes[@]} == 0)) &&
+if ! $update && ((${#native[@]} + ${#drivers[@]} + ${#foreign[@]} + ${#flatpaks[@]} + ${#missing_remotes[@]} == 0)) &&
     { ! $wants_dragonfly || [[ ${installed[dragonfly-reverb-vst3]+present} ]]; } &&
     command -v yay >/dev/null; then
     echo '  All requested packages are already installed.'
@@ -317,7 +334,7 @@ run_flatpak() {
 }
 
 if ! $dry_run; then
-    needs_sudo=false
+    needs_sudo=$update
     if ! command -v yay >/dev/null; then needs_sudo=true; fi
     if ((${#native[@]} + ${#drivers[@]} + ${#foreign[@]} + ${#system_flatpak_removals[@]})); then
         needs_sudo=true
@@ -333,18 +350,23 @@ if ! $dry_run; then
 fi
 
 source "$repo_dir/scripts/ensure-yay.sh"
-ensure_yay "$dry_run"
-
-if ((${#native[@]} + ${#drivers[@]})); then
-    if ! run sudo pacman -S --needed --noconfirm -- "${native[@]}" "${drivers[@]}"; then
+# Finish the repository upgrade before building against any refreshed databases.
+if ! $update; then ensure_yay "$dry_run"; fi
+pacman_operation=-S
+if $update; then pacman_operation=-Syu; fi
+if $update || ((${#native[@]} + ${#drivers[@]})); then
+    if ! run sudo pacman "$pacman_operation" --needed --noconfirm -- "${native[@]}" "${drivers[@]}"; then
         echo 'Pacman could not install the requested packages. Resolve the reported conflict before retrying.' >&2
         exit 1
     fi
 fi
 
+if $update; then ensure_yay "$dry_run"; fi
+
 failed=0
+failed_foreign=()
 for package in "${foreign[@]}"; do
-    if pacman -Qq "$package" >/dev/null 2>&1; then continue; fi
+    if ! $update && pacman -Qq "$package" >/dev/null 2>&1; then continue; fi
     case "$package" in
         sonora-bin)
             run "$repo_dir/install-sonora.sh" --noconfirm || failed=1 ;;
@@ -361,7 +383,14 @@ for package in "${foreign[@]}"; do
                 failed=1
             fi ;;
         *)
-            run yay -S --needed --noconfirm -- "$package" || failed=1 ;;
+            if run yay -S --needed --noconfirm -- "$package"; then
+                continue
+            else
+                status=$?
+                printf 'yay failed for %s (exit %d). See the build output above.\n' "$package" "$status" >&2
+                failed_foreign+=("$package")
+                failed=1
+            fi ;;
     esac
 done
 
@@ -390,8 +419,17 @@ for entry in "${flatpaks[@]}"; do
     run_flatpak "$scope" install --noninteractive "--$scope" "$remote" "$ref" || failed=1
 done
 
+for entry in "${flatpak_updates[@]}"; do
+    read -r scope ref <<< "$entry"
+    run_flatpak "$scope" update --noninteractive "--$scope" "$ref" || failed=1
+done
+
+if ((${#failed_foreign[@]})); then
+    printf 'Foreign packages that failed: %s\n' "${failed_foreign[*]}" >&2
+fi
+
 if ((failed)); then
-    echo 'Some entries could not be installed. Check the errors above and rerun after resolving them.' >&2
+    echo 'Some packages could not be installed or updated. Resolve the errors above before retrying.' >&2
     exit "$failed"
 fi
 if $dry_run; then exit 0; fi

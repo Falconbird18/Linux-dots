@@ -93,6 +93,37 @@ verify required packages and Flatpak selections without making changes. Two
 computers can use the same shared app selections while retaining their own
 system packages.
 
+### Update installed software
+
+`./reload.sh` runs a full pacman repository upgrade and applies the package
+manifest. It then checks managed AUR packages and Flatpak apps for updates.
+Native upgrades can include the host kernel or other OS packages through
+pacman’s normal upgrade transaction. Use ordinary `./install.sh sync` to install
+missing packages without refreshing and upgrading the system.
+
+```bash
+./reload.sh --dry-run
+./reload.sh
+```
+
+If an AUR build fails, reload prints the failing package and continues with
+other app updates. The overall command reports failure so you can address it.
+Yay’s exit status alone is generic. The build error above the status usually
+identifies the cause. Local packages and locally installed Flatpak apps remain
+outside app updates.
+
+If a DMS transition fails with `conflicting files` for `dms.debug` or
+`dms-greeter.debug`, check which packages own them:
+
+```bash
+pacman -Qo /usr/lib/debug/usr/bin/dms.debug /usr/lib/debug/usr/bin/dms-greeter.debug
+```
+
+If the owners are obsolete debug packages and you do not need their debugging
+symbols, remove only those verified debug packages with `sudo pacman -R` and
+rerun `./reload.sh`. If pacman reports a dependency conflict, stop and review
+it before removing anything.
+
 ### Base packages and machine drivers
 
 [`packages/base.conf`](packages/base.conf) lists common Linux-dots tooling.
