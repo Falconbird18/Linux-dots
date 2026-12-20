@@ -54,8 +54,9 @@ declare -A installed=()
 while read -r package; do
     if [[ -n $package ]]; then installed[$package]=1; fi
 done <<< "$installed_packages"
-declare -A desired_packages=() local_packages=()
+declare -A desired_packages=() local_packages=() remote_urls=()
 declare -a native=() foreign=() flatpaks=() desired_flatpaks=() local_flatpaks=()
+declare -a declared_remotes=() missing_remotes=()
 wants_local_vst3_host=false
 wants_dragonfly=false
 line_number=0
@@ -85,6 +86,14 @@ while read -r kind name remote ref extra || [[ -n $kind ]]; do
                 elif [[ ! ${installed[$name]+present} ]]; then
                     if [[ $kind == repo ]]; then native+=("$name"); else foreign+=("$name"); fi
                 fi
+                continue
+            fi ;;
+        flatpak-remote)
+            if [[ $name =~ ^(user|system)$ && $remote =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ &&
+                  $ref =~ ^https://[^[:space:]]+\.flatpakrepo$ && -z $extra &&
+                  ! ${remote_urls["$name/$remote"]+present} ]]; then
+                remote_urls["$name/$remote"]=$ref
+                declared_remotes+=("$name $remote $ref")
                 continue
             fi ;;
         flatpak|local-flatpak)
@@ -194,7 +203,31 @@ plan_removals() {
 declare -a package_removals=() user_flatpak_removals=() system_flatpak_removals=()
 declare -a mark_explicit=() mark_dependency=()
 
+plan_flatpak_remotes() {
+    local entry scope remote url names
+    local -A configured=()
+    missing_remotes=()
+    if ((${#declared_remotes[@]} == 0)); then return; fi
+    if command -v flatpak >/dev/null; then
+        for scope in user system; do
+            names=$(flatpak remotes "--$scope" --columns=name)
+            while read -r remote; do
+                if [[ -n $remote ]]; then configured["$scope/$remote"]=1; fi
+            done <<< "$names"
+        done
+    fi
+    for entry in "${declared_remotes[@]}"; do
+        read -r scope remote url <<< "$entry"
+        if [[ ! ${configured["$scope/$remote"]+present} ]]; then missing_remotes+=("$entry"); fi
+    done
+}
+
 verify_selections() {
+    plan_flatpak_remotes
+    if ((${#missing_remotes[@]})); then
+        printf 'Missing Flatpak remote: %s\n' "${missing_remotes[@]}" >&2
+        return 1
+    fi
     plan_removals apply
     if ((${#package_removals[@]} + ${#user_flatpak_removals[@]} + ${#system_flatpak_removals[@]} +
          ${#mark_explicit[@]} + ${#mark_dependency[@]})); then
@@ -210,6 +243,7 @@ if $check; then
 fi
 
 plan_removals preview
+plan_flatpak_remotes
 if $wants_dragonfly && ! $wants_local_vst3_host && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then
     native+=(dragonfly-reverb-vst3)
 fi
@@ -226,6 +260,9 @@ if $wants_dragonfly && $wants_local_vst3_host && [[ ! ${installed[dragonfly-reve
 fi
 if ((${#foreign[@]})); then
     printf '  Install foreign package %s\n' "${foreign[@]}"
+fi
+if ((${#missing_remotes[@]})); then
+    printf '  Add Flatpak remote %s\n' "${missing_remotes[@]}"
 fi
 if ((${#flatpaks[@]})); then
     printf '  Install Flatpak %s\n' "${flatpaks[@]}"
@@ -245,7 +282,7 @@ fi
 if ((${#system_flatpak_removals[@]})); then
     printf '  Removal candidate (system Flatpak): %s\n' "${system_flatpak_removals[@]}"
 fi
-if ! $force && ((${#native[@]} + ${#foreign[@]} + ${#flatpaks[@]} == 0)) &&
+if ! $force && ((${#native[@]} + ${#foreign[@]} + ${#flatpaks[@]} + ${#missing_remotes[@]} == 0)) &&
     { ! $wants_dragonfly || [[ ${installed[dragonfly-reverb-vst3]+present} ]]; }; then
     echo '  All requested packages are already installed.'
 fi
@@ -265,7 +302,7 @@ if ! $dry_run; then
         needs_sudo=true
     fi
     if $wants_dragonfly && [[ ! ${installed[dragonfly-reverb-vst3]+present} ]]; then needs_sudo=true; fi
-    for entry in "${flatpaks[@]}"; do
+    for entry in "${missing_remotes[@]}" "${flatpaks[@]}"; do
         if [[ $entry == 'system '* ]]; then needs_sudo=true; break; fi
     done
     if $needs_sudo; then
@@ -331,10 +368,15 @@ if $wants_dragonfly && $wants_local_vst3_host && [[ ! ${installed[dragonfly-reve
     fi
 fi
 
+for entry in "${missing_remotes[@]}"; do
+    read -r scope remote url <<< "$entry"
+    run_flatpak "$scope" remote-add "--$scope" --if-not-exists "$remote" "$url"
+done
+
 for entry in "${flatpaks[@]}"; do
     read -r scope remote ref <<< "$entry"
     if flatpak info "--$scope" "$ref" >/dev/null 2>&1; then continue; fi
-    if [[ $remote == flathub ]]; then
+    if [[ $remote == flathub && ! ${remote_urls["$scope/$remote"]+present} ]]; then
         run_flatpak "$scope" remote-add "--$scope" --if-not-exists flathub \
             https://flathub.org/repo/flathub.flatpakrepo || { failed=1; continue; }
     fi

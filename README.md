@@ -118,7 +118,11 @@ helpers need their original installer or package archive.
 
 Use `flatpak SCOPE REMOTE APP_ID` for an app, where the scope is `user` or
 `system`. Append `//BRANCH` to select a branch explicitly. Reload adds
-Flathub as needed. Set up other remotes such as `ladybird` first.
+Flathub as needed. Declare additional repositories with
+`flatpak-remote SCOPE NAME HTTPS_FLATPAKREPO_URL`. Reload adds missing remotes
+before installing apps and leaves existing remotes in place. The shared
+manifest declares Ladybird’s official user remote and user Flathub for its
+runtime.
 
 Use `local NAME` for a pacman package you install separately, such as
 `local sonora-bin`, or `local-flatpak SCOPE APP_ID[//BRANCH]` for a Flatpak
