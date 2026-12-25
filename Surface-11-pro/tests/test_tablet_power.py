@@ -50,6 +50,18 @@ class TabletPowerTests(unittest.TestCase):
             self.assertTrue(power.secure_lock())
         self.assertEqual(ipc.call_args.args, ("tablet-home", "lockStatus"))
 
+    def test_screenshot_cannot_publish_when_lock_begins_during_capture(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with (patch.object(screenshot, "wait_for_menu_to_close"),
+                  patch.object(screenshot, "require_unlocked",
+                               side_effect=[None, RuntimeError("locked")]),
+                  patch.object(screenshot.subprocess, "check_output", return_value=temp),
+                  patch.object(screenshot.subprocess, "run") as capture):
+                with self.assertRaisesRegex(RuntimeError, "locked"):
+                    screenshot.main()
+            capture.assert_called_once()
+            self.assertEqual(list((Path(temp) / "Screenshots").iterdir()), [])
+
     def test_screenshot_waits_until_power_menu_unmaps(self):
         mapped = {"eDP-1": {"levels": {"3": [{"namespace": screenshot.MENU_NAMESPACE}]}}}
         unmapped = {"eDP-1": {"levels": {"3": []}}}

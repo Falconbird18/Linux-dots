@@ -59,22 +59,40 @@ Item {
     readonly property var handoffAddresses: [...new Set([overviewWindow, minimizingWindow, restoringWindow]
         .map(window => window?.address).filter(Boolean))]
     property var taggedHandoffAddresses: []
+    property var overviewBackgroundWindow: null
+    property bool overviewBackgroundHidden: false
+    readonly property var overviewHiddenAddresses: overviewBackgroundHidden
+        ? [...new Set([overviewBackgroundWindow, overviewWindow].map(window => window?.address).filter(Boolean))]
+        : []
+    property var taggedOverviewHiddenAddresses: []
 
     onHandoffAddressesChanged: {
         for (const address of taggedHandoffAddresses) {
             if (!handoffAddresses.includes(address))
-                tagPreviewHandoff(address, "-");
+                setWindowTag(address, "-surface11-preview-handoff");
         }
         for (const address of handoffAddresses) {
             if (!taggedHandoffAddresses.includes(address))
-                tagPreviewHandoff(address, "+");
+                setWindowTag(address, "+surface11-preview-handoff");
         }
         taggedHandoffAddresses = handoffAddresses;
     }
 
-    function tagPreviewHandoff(address, operation) {
-        const selector = HyprlandService.windowSelector(address);
-        Hyprland.dispatch(`hl.dsp.window.tag({ window = ${HyprlandService.luaString(selector)}, tag = "${operation}surface11-preview-handoff" })`);
+    onOverviewHiddenAddressesChanged: {
+        for (const address of taggedOverviewHiddenAddresses) {
+            if (!overviewHiddenAddresses.includes(address))
+                setWindowTag(address, "-surface11-overview-hidden");
+        }
+        for (const address of overviewHiddenAddresses) {
+            if (!taggedOverviewHiddenAddresses.includes(address))
+                setWindowTag(address, "+surface11-overview-hidden");
+        }
+        taggedOverviewHiddenAddresses = overviewHiddenAddresses;
+    }
+
+    function setWindowTag(address, tag) {
+        const selector = HyprlandService.luaString(HyprlandService.windowSelector(address));
+        Hyprland.dispatch(`hl.dsp.window.tag({ window = ${selector}, tag = ${HyprlandService.luaString(tag)} })`);
     }
     property var appGrid: null
     readonly property var homeGrid: appGrid?.activeGrid ?? null
@@ -117,7 +135,10 @@ Item {
                                           || SessionService.lockedHint || tabletLock.locked
     readonly property bool available: tabletScreen !== null && !sessionLocked
     onSessionLockedChanged: {
+        publishRotationGate();
         if (sessionLocked) {
+            Quickshell.execDetached(["dms", "ipc", "call", "virtualKeyboard", "close"]);
+            Quickshell.execDetached(["dms", "ipc", "call", "spotlight", "close"]);
             unlockHomeMotion.stop();
             unlockHomeScale = homeEntranceScale;
         }
@@ -143,8 +164,7 @@ Item {
         property: "customPowerActionLock"
         when: (root.tabletMode && root.tabletScreen !== null) || root.usingDuxLockFallback
         value: root.usingDuxLockFallback ? "" :
-            'case "$(dms ipc call tablet-home lockTablet)" in pending|locked) ;; *) '
-            + 'dms ipc call settings set customPowerActionLock "" && dms ipc call lock lock ;; esac'
+            'dms ipc call tablet-home lockTablet'
     }
     readonly property var monitor: tabletScreen ? Hyprland.monitorFor(tabletScreen) : null
     readonly property var windows: Hyprland.toplevels.values
@@ -234,7 +254,7 @@ Item {
     }
 
     function startEditing() {
-        if (!available || !tabletHomeEnabled || DesktopWidgetRegistry.editing)
+        if (!canEditHome)
             return;
         selected = -1;
         selectedPin = "";
@@ -265,11 +285,18 @@ Item {
         });
     }
 
-    readonly property var recentApps: AppUsageHistoryData.getRankedApps()
-        .sort((a, b) => b.lastUsed - a.lastUsed)
-        .map(entry => byId[entry.id]).filter(Boolean)
     readonly property bool hasForegroundApp: available && surfaceWindow() !== null
+    readonly property bool canEditHome: available && tabletHomeEnabled && !hasForegroundApp
+        && !Hyprland.activeToplevel?.activated && !DesktopWidgetRegistry.editing && !panel
+        && !tabletPower.open && !minimizingWindow && !restoringWindow
+        && !PopoutService.controlCenterPopout?.shouldBeVisible
+        && !PopoutService.notificationCenterPopout?.shouldBeVisible
+
     onHasForegroundAppChanged: wakeNavigation()
+    onCanEditHomeChanged: {
+        if (!canEditHome && (editing || dragSource))
+            finishEditing();
+    }
     onPanelChanged: wakeNavigation()
     onAutoHideNavigationChanged: wakeNavigation()
     readonly property var keyboardPalette: ({
@@ -283,6 +310,39 @@ Item {
     onKeyboardPaletteChanged: {
         if (chromeReady && keyboardPaletteFile.path)
             keyboardPaletteFile.setText(JSON.stringify(keyboardPalette));
+    }
+
+    readonly property string duxIconPalette: Theme.primary.toString() + " " + Theme.primaryText.toString()
+    property string generatedIconPalette: ""
+    property string pendingIconPalette: ""
+
+    onDuxIconPaletteChanged: duxIconDelay.restart()
+
+    Timer {
+        id: duxIconDelay
+        interval: 700
+        onTriggered: {
+            if (SettingsData.iconThemeDark !== "dux-icons" || SettingsData.iconThemeLight !== "dux-icons"
+                || duxIconBuild.running
+                || root.duxIconPalette === root.generatedIconPalette)
+                return;
+            root.pendingIconPalette = root.duxIconPalette;
+            duxIconBuild.running = true;
+        }
+    }
+
+    Process {
+        id: duxIconBuild
+        command: ["dux-icons", "--tile", root.pendingIconPalette.split(" ")[0],
+            "--glyph", root.pendingIconPalette.split(" ")[1], "--app-style", "themed"]
+        onExited: code => {
+            if (code === 0)
+                root.generatedIconPalette = root.pendingIconPalette;
+            else
+                console.warn("Tablet Apps could not rebuild Dux Icons for the current palette.");
+            if (root.pendingIconPalette !== root.duxIconPalette)
+                duxIconDelay.restart();
+        }
     }
 
     function installed(ids) {
@@ -311,6 +371,17 @@ Item {
 
     Connections {
         target: Hyprland
+        function onRawEvent(event) {
+            if (event.name !== "surface11-minimize" || !root.available || !root.tabletMode
+                || root.panel || !/^0x[0-9a-f]+$/i.test(event.data))
+                return;
+            const address = event.data.replace(/^0x/i, "").toLowerCase();
+            const window = root.windows.find(window =>
+                window.address?.replace(/^0x/i, "").toLowerCase() === address);
+            if (!window || window.monitor?.id !== root.monitor?.id || root.isHidden(window) || root.minimizingWindow)
+                return;
+            root.minimizeWindow(window);
+        }
         function onActiveToplevelChanged() {
             const address = Hyprland.activeToplevel?.address;
             if (!address)
@@ -494,7 +565,7 @@ Item {
     }
 
     function beginDrag(source, index, app, item, x, y, touch) {
-        if (!app || dragSource || (source === "home" && !appGrid) || DesktopWidgetRegistry.editing)
+        if (!canEditHome || !app || dragSource || (source === "home" && !appGrid))
             return false;
         const tile = item.parent;
         const pointer = dragPointOnOutput(source, item, x, y);
@@ -558,7 +629,7 @@ Item {
         dragPreview = null;
         previousDragSlots = [];
         previousDragDockApps = [];
-        if (commit && preview && available && saveLayout(preview.slots, preview.pins) && target >= 0)
+        if (commit && preview && canEditHome && saveLayout(preview.slots, preview.pins) && target >= 0)
             homePage = Math.floor(target / pageSize);
     }
 
@@ -666,7 +737,18 @@ Item {
             finishEditing();
         PopoutService.closeControlCenter();
         PopoutService.closeNotificationCenter();
+        const foreground = surfaceWindow();
         dismissPanel();
+        if (tabletPanel.beginOverviewFlight(foreground))
+            tabletPanel.settleFlight("overview");
+        else
+            presentOverview(foreground);
+    }
+
+    function presentOverview(foreground, interactive = false) {
+        overviewBackgroundWindow = foreground;
+        // A gesture keeps the live window until its preview is ready at the same bounds.
+        overviewBackgroundHidden = !interactive;
         panel = "overview";
     }
 
@@ -827,6 +909,8 @@ Item {
     }
 
     Component.onCompleted: {
+        duxIconDelay.restart();
+        publishRotationGate();
         chromeSnapshot = pluginService?.loadPluginState(pluginId, "desktopChrome", null) ?? null;
         chromeReady = true;
         refreshAppList();
@@ -847,7 +931,9 @@ Item {
     Component.onDestruction: {
         finishMinimizeHandoff();
         for (const address of taggedHandoffAddresses)
-            tagPreviewHandoff(address, "-");
+            setWindowTag(address, "-surface11-preview-handoff");
+        for (const address of taggedOverviewHiddenAddresses)
+            setWindowTag(address, "-surface11-overview-hidden");
         syncDesktopChrome(true);
     }
 
@@ -978,7 +1064,15 @@ Item {
     Timer {
         id: minimizeMoveDeadline
         interval: 100
-        onTriggered: root.minimizeHandoffReady()
+        onTriggered: {
+            if (root.minimizeHandoffWindow && root.isHidden(root.minimizeHandoffWindow)) {
+                root.minimizeHandoffReady?.();
+            } else {
+                root.finishMinimizeHandoff();
+                root.minimizeAnimating = false;
+                root.minimizingWindow = null;
+            }
+        }
     }
 
     function windowGeometry(window) {
@@ -1017,12 +1111,57 @@ Item {
     }
 
     function dismissPanel() {
-        if (panel === "launcher")
-            Qt.inputMethod.hide();
         panel = "";
         workspaceMode = false;
         overviewWindow = null;
+        overviewBackgroundHidden = false;
+        overviewBackgroundWindow = null;
         query = "";
+    }
+
+    Timer {
+        id: keyboardDebounce
+        interval: 300
+    }
+
+    Process {
+        id: keyboardToggle
+        command: ["dms", "ipc", "call", "virtualKeyboard", "toggle"]
+        onExited: code => {
+            if (code !== 0)
+                Quickshell.execDetached(["dms", "ipc", "call", "toast", "errorWith",
+                    qsTr("Virtual Keyboard"), qsTr("DMS could not open the keyboard.")]);
+        }
+    }
+
+    function toggleVirtualKeyboard() {
+        if (!available || keyboardToggle.running || keyboardDebounce.running)
+            return;
+        keyboardDebounce.restart();
+        keyboardToggle.running = true;
+    }
+
+    function onObservedTap(x, y) {
+        if (available && tabletNavigation.visible) {
+            const panelLeft = (tabletScreen.width - tabletNavigation.width) / 2;
+            const panelTop = tabletScreen.height - tabletNavigation.height;
+            const point = keyboardButton.mapFromItem(tabletNavigation.contentItem,
+                x * tabletScreen.width - panelLeft, y * tabletScreen.height - panelTop);
+            if (keyboardButton.contains(point)) {
+                toggleVirtualKeyboard();
+                return;
+            }
+        }
+        tabletPanel.dismissOnEmptyTap(Qt.point(x * tabletPanel.width, y * tabletPanel.height));
+    }
+
+    function openDmsLauncher() {
+        if (!available || !tabletHomeEnabled || editing || panel || tabletPower.open
+            || minimizingWindow || restoringWindow || DesktopWidgetRegistry.editing)
+            return;
+        PopoutService.closeNotificationCenter();
+        PopoutService.closeControlCenter();
+        Quickshell.execDetached(["dms", "ipc", "call", "spotlight", "open"]);
     }
 
     function handleGesture(action) {
@@ -1071,13 +1210,8 @@ Item {
             return;
         }
         if (action === "launcher") {
-            if (panel === "launcher" || (panel === "overview" && !workspaceMode))
-                tabletPanel.dismissAnimated();
-            else if (!panel) {
-                PopoutService.closeNotificationCenter();
-                PopoutService.closeControlCenter();
-                panel = "launcher";
-            }
+            if (!hasForegroundApp)
+                openDmsLauncher();
             return;
         }
         if (panel) {
@@ -1119,8 +1253,8 @@ Item {
     }
 
     SocketServer {
-        active: root.runtimeDir !== ""
-        path: root.runtimeDir + "/surface11-tablet-gestures.sock"
+        active: root.runtimeDir !== "" && root.session !== ""
+        path: root.runtimeDir + "/surface11-gest-" + root.session + ".sock"
         handler: Socket {
             onConnectionStateChanged: {
                 if (!connected && tabletPanel.flightPhase === "drag")
@@ -1138,8 +1272,7 @@ Item {
                         root.handleGesture(message.action);
                     else if (!tabletPower.open && Array.isArray(message.tap) && message.tap.length === 2
                              && message.tap.every(value => Number.isFinite(value) && value >= 0 && value <= 1))
-                        tabletPanel.dismissOnEmptyTap(Qt.point(message.tap[0] * tabletPanel.width,
-                                                               message.tap[1] * tabletPanel.height));
+                        root.onObservedTap(message.tap[0], message.tap[1]);
                     else if (!tabletPower.open && (message.distance === null || Number.isFinite(message.distance)))
                         tabletPanel.trackFlight(message.distance);
                 }
@@ -1198,12 +1331,22 @@ Item {
     function requestTabletLock() {
         if (tabletLock.locked || tabletLockDeadline.running)
             return tabletLockStatus();
-        if (!tabletMode || !tabletScreen || IdleService.isShellLocked)
-            return "unavailable";
+        if (IdleService.isShellLocked)
+            return IdleService.isSessionLockSecure ? "locked" : "pending";
+        if (!tabletMode || !tabletScreen) {
+            lockWithDms();
+            return "pending";
+        }
         tabletPower.open = false;
         tabletLockDeadline.restart();
         tabletLock.locked = true;
         return tabletLockStatus();
+    }
+
+    function lockWithDms() {
+        usingDuxLockFallback = true;
+        IdleService.lockComponent?.lock();
+        usingDuxLockFallback = false;
     }
 
     Timer {
@@ -1213,9 +1356,7 @@ Item {
             if (tabletLock.secure || IdleService.isShellLocked)
                 return;
             tabletLock.locked = false;
-            root.usingDuxLockFallback = true;
-            IdleService.lockComponent?.lock();
-            root.usingDuxLockFallback = false;
+            root.lockWithDms();
         }
     }
 
@@ -1457,6 +1598,18 @@ Item {
             if (editing || dragSource !== "")
                 finishEditing();
         }
+    }
+
+    function publishRotationGate() {
+        if (rotationGate.path)
+            rotationGate.setText(sessionLocked ? "locked\n" : "unlocked\n");
+    }
+
+    FileView {
+        id: rotationGate
+        path: root.runtimeDir && root.session ? root.runtimeDir + "/surface11-lock-" + root.session : ""
+        atomicWrites: true
+        printErrors: false
     }
 
     FileView {
@@ -1942,11 +2095,12 @@ Item {
     }
 
     PanelWindow {
+        id: tabletNavigation
         screen: root.tabletScreen
         visible: root.hasForegroundApp && !root.panel && !root.editing && !tabletPower.open
         anchors.bottom: true
-        implicitWidth: 288
-        implicitHeight: 32
+        implicitWidth: 328
+        implicitHeight: 56
         color: "transparent"
         exclusiveZone: 0
         exclusionMode: ExclusionMode.Normal
@@ -1961,7 +2115,8 @@ Item {
 
         Item {
             id: workspaceHandle
-            anchors.centerIn: parent
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
             width: 196
             height: 28
             Accessible.role: Accessible.Button
@@ -1993,13 +2148,13 @@ Item {
         TabletIconButton {
             id: keyboardButton
             anchors.left: workspaceHandle.right
-            anchors.leftMargin: 4
+            anchors.leftMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-            width: 36
-            height: 28
+            width: 48
+            height: 48
             iconName: "keyboard"
             Accessible.name: qsTr("Toggle Virtual Keyboard")
-            onClicked: Quickshell.execDetached(["dms", "ipc", "call", "virtualKeyboard", "toggle"])
+            onClicked: root.toggleVirtualKeyboard()
         }
     }
 
@@ -2171,10 +2326,11 @@ Item {
         property bool editable: false
         readonly property alias drawerButton: drawerButton
         readonly property bool showDrawer: !editable || !root.editing
-        readonly property bool showEdit: editable && !root.editing
+        readonly property bool showKeyboard: editable && !root.editing
+        readonly property bool showEdit: editable && !root.editing && root.canEditHome
         readonly property bool editingDock: editable && root.editing
         readonly property int pinCells: editingDock ? Math.min(root.dockLimit, root.dockApps.length + 1) : entries.length
-        readonly property int count: pinCells + (showDrawer ? 1 : 0) + (showEdit ? 1 : 0)
+        readonly property int count: pinCells + (showDrawer ? 1 : 0) + (showEdit ? 1 : 0) + (showKeyboard ? 1 : 0)
         readonly property real cell: Math.min(58, (availableWidth - 20 - 3 * Math.max(0, count - 1)) / Math.max(1, count))
 
         implicitWidth: icons.implicitWidth + 20
@@ -2197,15 +2353,6 @@ Item {
             if (point.y < -10 || point.y > height + 10 || point.x < -25 || point.x > width + 25)
                 return -1;
             return Math.max(0, Math.min(root.dockLimit - 1, root.dockApps.length, Math.floor((point.x - 10) / (cell + 3))));
-        }
-
-        TabletTileDragArea {
-            anchors.fill: parent
-            enabled: bar.editable
-            controller: root
-            source: "dock"
-            index: -1
-            app: null
         }
 
         RowLayout {
@@ -2273,16 +2420,22 @@ Item {
             }
 
             TabletIconButton {
+                visible: bar.showKeyboard
+                Layout.preferredWidth: bar.cell
+                Layout.preferredHeight: 58
+                iconName: "keyboard"
+                Accessible.name: qsTr("Toggle Virtual Keyboard")
+                onClicked: root.toggleVirtualKeyboard()
+            }
+
+            TabletIconButton {
                 id: drawerButton
                 visible: bar.showDrawer
                 Layout.preferredWidth: bar.cell
                 Layout.preferredHeight: 58
                 iconName: "apps"
                 Accessible.name: qsTr("All apps")
-                onClicked: {
-                    root.dismissPanel();
-                    root.panel = "launcher";
-                }
+                onClicked: root.openDmsLauncher()
             }
         }
     }

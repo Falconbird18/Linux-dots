@@ -59,7 +59,7 @@ DesktopPluginComponent {
             return false;
         const key = instanceConfig.syncPositionAcrossScreens ? "_synced" : SettingsData.getScreenDisplayName(screen);
         SessionData.updateDesktopWidgetInstancePosition(instanceId, key, {
-            x: 0, anchorX: undefined, width: Math.max(screen.width, screen.height)
+            x: 0, anchorX: undefined, width: screen.width
         });
         return true;
     }

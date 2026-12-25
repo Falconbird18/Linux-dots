@@ -160,7 +160,20 @@ PanelWindow {
 
     function runPowerAction(action) {
         open = false;
-        Quickshell.execDetached(["systemctl", action]);
+        if (action === "suspend")
+            suspendCommand.running = true;
+        else
+            Quickshell.execDetached(["systemctl", action]);
+    }
+
+    Process {
+        id: suspendCommand
+        command: ["python3", Quickshell.env("HOME") + "/.local/lib/surface11/power-button.py", "suspend"]
+        onExited: code => {
+            if (code !== 0)
+                Quickshell.execDetached(["dms", "ipc", "call", "toast", "errorWith",
+                    qsTr("Suspend failed"), qsTr("Check the session lock and try again.")]);
+        }
     }
 
     component MenuButton: Button {

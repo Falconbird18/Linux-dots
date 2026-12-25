@@ -24,6 +24,24 @@ fi
 if [[ ! -f $config_home/dms/plugins/virtualKeyboard/plugin.json ]]; then
     dms plugins install virtualKeyboard
 fi
+keyboard="$config_home/dms/plugins/virtualKeyboard"
+# Work on a separate copy so the plugin manager's repository remains pristine.
+keyboard_stage=$(mktemp -d "$config_home/dms/.surface-keyboard.XXXXXX")
+trap 'rm -rf -- "$keyboard_stage"' EXIT
+cp -aL "$keyboard/." "$keyboard_stage/"
+python3 "$SCRIPT_DIR/patch-virtual-keyboard.py" "$keyboard_stage"
+if [[ ! -L $keyboard && ! -f $keyboard/.surface-patched ]]; then
+    echo "Virtual Keyboard has a local install. Back it up before applying the Surface patch." >&2
+    exit 1
+fi
+touch "$keyboard_stage/.surface-patched"
+mv -T -- "$keyboard" "$keyboard_stage.previous"
+if mv -T -- "$keyboard_stage" "$keyboard"; then
+    rm -rf -- "$keyboard_stage.previous"
+else
+    mv -T -- "$keyboard_stage.previous" "$keyboard"
+    exit 1
+fi
 systemctl --user enable ydotool.service
 if [[ -w /dev/uinput ]]; then
     systemctl --user start ydotool.service
@@ -37,10 +55,17 @@ bash "$SCRIPT_DIR/update-hyprland-plugins.sh" "$plugin_action" touch-observer "$
 install -Dm644 "$SCRIPT_DIR/touch.lua" "$config_home/hypr/surface11-touch.lua"
 for file in plugin.json pin.py screenshot.py HomeButton.qml TabletHome.qml TabletHomeSettings.qml \
     TabletOverview.qml TabletMinimizeEffect.qml tablet-minimize.vert.qsb TabletMotion.qml \
-    TabletLauncher.qml TabletBackdrop.qml TabletLock.qml TabletLockCover.qml TabletPowerMenu.qml WindowThumbnail.qml \
+    TabletBackdrop.qml TabletLock.qml TabletLockCover.qml TabletPowerMenu.qml WindowThumbnail.qml \
     TabletGlyph.qml TabletIconButton.qml TabletWidget.qml TabletAppTile.qml TabletAppGrid.qml TabletTileDragArea.qml; do
     install -Dm644 "$SCRIPT_DIR/tabletHome/$file" "$config_home/dms/plugins/tabletHome/$file"
 done
+retired_launcher="$config_home/dms/plugins/tabletHome/TabletLauncher.qml"
+if [[ -f $retired_launcher ]]; then
+    retired_dir=${XDG_STATE_HOME:-$HOME/.local/state}/surface11
+    install -d -m700 "$retired_dir"
+    retired_backup=$(mktemp "$retired_dir/TabletLauncher.qml.XXXXXX")
+    mv -T -- "$retired_launcher" "$retired_backup"
+fi
 for widget in Weather Wallpaper Media; do
     plugin="tabletDesktop$widget"
     for file in plugin.json "$widget.qml"; do
@@ -53,7 +78,7 @@ import sys
 p = Path(sys.argv[1])
 s = p.read_text()
 line = 'require("surface11-touch")'
-if line not in s and 'require(surfaceTouchPath)' not in s:
+if line not in s and 'require(surfaceTouchPath)' not in s and 'requireOptionalSurfaceModule("surface11-touch")' not in s:
     p.with_name(p.name + '.before-surface11-touch').write_text(s)
     p.write_text(s + '\n-- Surface touchscreen and tablet posture\n' + line + '\n')
 PY
@@ -84,8 +109,11 @@ if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
     systemctl --user import-environment HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY XDG_RUNTIME_DIR
     systemctl --user restart surface11-touch.service
     hyprctl reload
-    dms ipc call plugin-scan rescan virtualKeyboard >/dev/null 2>&1 || true
-    dms ipc call plugins enable virtualKeyboard >/dev/null 2>&1 || true
+    if ! dms ipc call plugin-scan rescan virtualKeyboard ||
+       ! dms ipc call plugins enable virtualKeyboard ||
+       ! dms ipc call plugins reload virtualKeyboard; then
+        echo 'Virtual Keyboard could not be activated. Check DMS plugin status after login.' >&2
+    fi
     dms ipc call plugin-scan rescan tabletHome >/dev/null 2>&1 || true
     # Keep wallpaper palette generation, but avoid rewriting a watched Hyprland module.
     if command -v dms >/dev/null; then

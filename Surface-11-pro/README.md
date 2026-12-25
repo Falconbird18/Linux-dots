@@ -65,9 +65,7 @@ into the focused app. The Dux lock screen has its own keyboard button.
 The transparent tablet status strip shows the time on the left. Tap the
 Wi-Fi, Bluetooth, and volume indicators on the right to open Quick Settings.
 The strip hides when a window is open. Pull in from the middle of the right
-edge to open Quick Settings. The app launcher opens with its search field
-focused and shows up to two rows of recently used apps. Search covers every
-installed app. Tapping an app icon focuses its existing window on the
+edge to open Quick Settings. The dock's All apps button and the center pull open DMS Spotlight. Tapping an app icon focuses its existing window on the
 workspace where it is running. A minimized window reopens on the current
 workspace. Apps without an open window start normally.
 
@@ -84,7 +82,7 @@ home-screen apps move to later pages and existing pins fill the remaining slots.
 
 | Gesture | Action |
 | --- | --- |
-| Swipe down from the middle of the desktop | Open the searchable app drawer |
+| Swipe down from the middle of the desktop | Open DMS Spotlight |
 | Pull down from the top center | Open Notifications |
 | Swipe inward from the middle of the right edge | Open Dux Quick Settings |
 | Flick up from the bottom edge or pull past halfway up the screen | Minimize the current window |

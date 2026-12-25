@@ -8,6 +8,7 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/desktop/view/window/WindowEffectsController.hpp>
+#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/supplementary/DragController.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
@@ -32,6 +33,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <format>
 #include <linux/input-event-codes.h>
 #include <map>
 #include <stdexcept>
@@ -161,10 +164,23 @@ struct ResizeMode {
     double progress = 0;
     bool closing = false;
     double closingFrom = 0;
+    Vector2D closingTranslation;
+    bool tablet = false;
+    bool minimize = false;
     std::optional<Time::steady_tp> idleDeadline;
 };
 
 std::optional<ResizeMode> resizeMode;
+
+bool inTabletMode() {
+    const auto* runtime = std::getenv("XDG_RUNTIME_DIR");
+    const auto* session = std::getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    if (!runtime || !session)
+        return false;
+    std::ifstream mode(std::filesystem::path(runtime) / (std::string("surface11-tablet-") + session));
+    char value = '0';
+    return (mode >> value) && value == '1';
+}
 
 bool canUseTop(const PHLWINDOW& owner) {
     return owner && owner->mapped() && !owner->isHidden() && owner->layoutTarget() && !g_pSessionLockManager->isSessionLocked() &&
@@ -222,10 +238,12 @@ void clearResizeMode() {
     g_pHyprRenderer->damageWindow(owner);
 }
 
-void endResizeMode(bool actionApplied = false) {
+void endResizeMode() {
     if (!resizeMode || resizeMode->closing)
         return;
-    if (resizeMode->progress == 0) {
+    const auto owner = resizeMode->window.lock();
+    const auto* preview = owner ? owner->effects().transformers()->get<ResizePreview>() : nullptr;
+    if (!preview) {
         clearResizeMode();
         return;
     }
@@ -233,8 +251,7 @@ void endResizeMode(bool actionApplied = false) {
     resizeMode->closing = true;
     resizeMode->started = Time::steadyNow();
     resizeMode->idleDeadline.reset();
-    if (actionApplied)
-        resizeMode->delta = {};
+    resizeMode->closingTranslation = preview->translation;
     previewTimer->updateTimeout(FADE_FRAME);
 }
 
@@ -258,8 +275,16 @@ void animatePreview() {
     const auto elapsed = Time::steadyNow() - resizeMode->started;
     const double t = std::clamp(std::chrono::duration<double>(elapsed) /
         std::chrono::duration<double>(FADE_DURATION), 0.0, 1.0);
-    if (resizeMode->closing && t == 1) {
+    // Submit the identity transform before handing rendering back to the live window.
+    if (resizeMode->closing && t == 1 && resizeMode->progress == 0 &&
+        preview->scale == 1 && preview->translation == Vector2D{}) {
+        const bool minimize = resizeMode->minimize;
         clearResizeMode();
+        if (minimize) {
+            if (owner->m_state & WINDOW_STATE_PINNED)
+                (void)Config::Actions::pinWindow(Config::Actions::TOGGLE_ACTION_DISABLE, owner);
+            IPC::Socket2::sock()->postEvent({"surface11-minimize", std::format("{:p}", static_cast<const void*>(owner.get()))});
+        }
         return;
     }
     const double eased = t * t * (3 - 2 * t);
@@ -267,8 +292,8 @@ void animatePreview() {
     const double scale = std::lerp(1.0, PREVIEW_SCALE, progress);
     auto translation = resizeMode->delta;
     if (resizeMode->closing)
-        translation *= 1 - eased;
-    if (const auto monitor = owner->m_monitor.lock()) {
+        translation = resizeMode->closingTranslation * (1 - eased);
+    else if (const auto monitor = owner->m_monitor.lock()) {
         const auto top = owner->getWindowMainSurfaceBox().y - monitor->m_position.y;
         translation.y += std::max(0.0, TITLE_HEIGHT + 24 - top) * progress;
     }
@@ -276,25 +301,26 @@ void animatePreview() {
         damagePreview(owner, *preview);
         preview->scale = scale;
         preview->translation = translation;
-        if (resizeMode->progress != progress) {
-            resizeMode->progress = progress;
-            updateTitleBorder(owner);
-        }
+        resizeMode->progress = progress;
         damagePreview(owner, *preview);
         damagePanel(resizeMode->panelMonitor.lock());
     }
     // Keep checking for lock or a seat grab even after the animation ends.
-    previewTimer->updateTimeout(t < 1 ? FADE_FRAME : std::chrono::milliseconds(100));
+    previewTimer->updateTimeout(t < 1 || resizeMode->closing ? FADE_FRAME : std::chrono::milliseconds(100));
 }
 
 bool beginResizeMode(const PHLWINDOW& owner, Vector2D point, std::optional<int32_t> touch = std::nullopt) {
     if (resizeMode || !canUseTop(owner) || g_layoutManager->dragController()->target())
         return false;
 
-    const auto box = owner->getFullWindowBoundingBox();
-    owner->effects().transformers()->emplace<ResizePreview>(point - box.pos());
     resizeMode = ResizeMode{owner, point, {}, touch, Time::steadyNow(),
         State::monitorState()->query().vec(point).run(), point};
+    const auto monitor = owner->m_monitor.lock();
+    resizeMode->tablet = monitor && monitor->m_name == "eDP-1" && inTabletMode();
+    // Keep the source framebuffer bounds stable while the title bar slides.
+    updateTitleBorder(owner);
+    const auto box = owner->getFullWindowBoundingBox();
+    owner->effects().transformers()->emplace<ResizePreview>(point - box.pos());
     damagePanel(resizeMode->panelMonitor.lock());
     g_pHyprRenderer->damageWindow(owner);
     animatePreview();
@@ -399,7 +425,10 @@ void refreshHandleColors() {
         return;
     const auto root = cache && *cache ? std::filesystem::path(cache) :
         std::filesystem::path(home) / ".cache";
-    const auto path = root / "DankMaterialShell/dms-colors.json";
+    auto path = root / "dms/dms-colors.json";
+    std::error_code pathError;
+    if (!std::filesystem::exists(path, pathError))
+        path = root / "DankMaterialShell/dms-colors.json";
     static std::optional<std::filesystem::file_time_type> previousWrite;
     std::error_code error;
     const auto written = std::filesystem::last_write_time(path, error);
@@ -445,6 +474,34 @@ void drawRect(Render::CRenderContext& ctx, CBox box, const Vector2D& offset,
     Render::IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(data));
 }
 
+struct Fade {
+    float opacity = 0;
+    float from = 0;
+    bool shown = false;
+    Time::steady_tp started{};
+
+    bool advance(Time::steady_tp now) {
+        const float target = shown ? 1.0F : 0.0F;
+        if (opacity == target)
+            return false;
+        const float elapsed = std::chrono::duration<float>(now - started).count();
+        const float duration = std::chrono::duration<float>(FADE_DURATION).count();
+        const float t = std::clamp(elapsed / duration, 0.0F, 1.0F);
+        opacity = std::lerp(from, target, t * t * (3 - 2 * t));
+        return opacity != target;
+    }
+
+    bool show(bool next, Time::steady_tp now) {
+        if (shown == next)
+            return false;
+        advance(now);
+        from = opacity;
+        shown = next;
+        started = now;
+        return true;
+    }
+};
+
 class TitleDecoration : public IHyprWindowDecoration {
   public:
     TitleDecoration(PHLWINDOW owner, bool background) :
@@ -454,10 +511,11 @@ class TitleDecoration : public IHyprWindowDecoration {
         if (!m_background)
             return {};
         const double height = resizeMode && resizeMode->window.lock() == owningWindow()
-            ? std::round(TITLE_HEIGHT * resizeMode->progress) : 0;
+            ? TITLE_HEIGHT : 0;
         return {.policy = DECORATION_POSITION_STICKY, .edges = DECORATION_EDGE_TOP,
             .priority = TITLE_BORDER_PRIORITY, .desiredExtents = {{0.0, height}, {0, 0}}};
     }
+    Fade fade;
     void onPositioningReply(const SDecorationPositioningReply&) override {}
     eDecorationType getDecorationType() override { return DECORATION_CUSTOM; }
     eDecorationLayer getDecorationLayer() override {
@@ -497,6 +555,9 @@ class TitleDecoration : public IHyprWindowDecoration {
             }
             return;
         }
+        const float gripOpacity = active ? std::max(fade.opacity, float(progress)) : fade.opacity;
+        if (gripOpacity <= 0)
+            return;
         box = titleGripBox(owner, progress);
         if (active)
             drawRect(ctx, titleHandle(box, std::lerp(72.0, 136.0, progress)),
@@ -504,7 +565,7 @@ class TitleDecoration : public IHyprWindowDecoration {
         auto strip = titleHandle(box, std::lerp(72.0, 104.0, progress));
         strip.y += (TITLE_HEIGHT - 8) / 2;
         strip.h = 8;
-        drawRect(ctx, strip, offset, scale, active ? handleColors.accent : handleColors.outline, 4, alpha);
+        drawRect(ctx, strip, offset, scale, active ? handleColors.accent : handleColors.outline, 4, alpha * gripOpacity);
     }
 
   private:
@@ -539,9 +600,24 @@ void addTitle(const PHLWINDOW& owner) {
     titles.emplace(owner, TitleDecorations{background, grip});
 }
 
-enum class DropAction { Fullscreen, Pin, Maximize };
-constexpr std::array DROP_ACTIONS{DropAction::Fullscreen, DropAction::Pin, DropAction::Maximize};
-constexpr std::array ACTION_LABELS{"Fullscreen", "Pin", "Maximize", "Pinned"};
+enum class DropAction { Fullscreen, Pin, Maximize, Float, Minimize, Tile };
+constexpr std::array ACTION_LABELS{"Fullscreen", "Pin", "Maximize", "Float", "Minimize", "Tile", "Unpin"};
+
+struct DropActions {
+    std::array<DropAction, 4> items;
+    size_t count;
+};
+
+DropActions dropActions(const PHLWINDOW& owner) {
+    if (!resizeMode->tablet)
+        return {{DropAction::Fullscreen, DropAction::Pin, DropAction::Maximize}, 3};
+    const bool floating = owner->layoutTarget()->floating();
+    const bool fullscreen = Fullscreen::controller()->isFullscreen(owner, FSMODE_FULLSCREEN) ||
+        Fullscreen::controller()->isFullscreen(owner, FSMODE_MAXIMIZED);
+    return {{floating && !fullscreen ? DropAction::Tile : DropAction::Float,
+             DropAction::Maximize, DropAction::Minimize, DropAction::Pin},
+        owner->layoutTarget()->floating() ? 4U : 3U};
+}
 
 bool actionActive(DropAction action, const PHLWINDOW& owner) {
     switch (action) {
@@ -551,18 +627,31 @@ bool actionActive(DropAction action, const PHLWINDOW& owner) {
             return bool(owner->m_state & WINDOW_STATE_PINNED);
         case DropAction::Maximize:
             return Fullscreen::controller()->isFullscreen(owner, FSMODE_MAXIMIZED);
+        case DropAction::Float:
+            return owner->layoutTarget()->floating() &&
+                !Fullscreen::controller()->isFullscreen(owner, FSMODE_FULLSCREEN) &&
+                !Fullscreen::controller()->isFullscreen(owner, FSMODE_MAXIMIZED);
+        case DropAction::Minimize:
+        case DropAction::Tile:
+            return false;
     }
     return false;
 }
 
 // Monochrome icons, in the same order as the label textures.
-constexpr std::array<std::array<std::string_view, 12>, 4> ACTION_ICONS{{
+constexpr std::array<std::array<std::string_view, 12>, ACTION_LABELS.size()> ACTION_ICONS{{
     {"####....####", "#..........#", "#..........#", "#..........#", "............", "............",
      "............", "............", "#..........#", "#..........#", "#..........#", "####....####"},
     {"...######...", "....####....", "....####....", "....####....", "....####....", "...######...",
      "..########..", ".....##.....", ".....##.....", ".....##.....", ".....##.....", ".....#......"},
     {"............", ".##########.", ".#........#.", ".#........#.", ".#........#.", ".#........#.",
      ".#........#.", ".#........#.", ".#........#.", ".#........#.", ".##########.", "............"},
+    {"...########.", "...#......#.", ".########.#.", ".#......#.#.", ".#......###.",
+     ".#......#...", ".#......#...", ".#......#...", ".########...", "............", "............", "............"},
+    {"............", "............", "............", "............", "............", "............",
+     "............", "............", "............", ".##########.", ".##########.", "............"},
+    {"............", ".##########.", ".#...#....#.", ".#...#....#.", ".#...#....#.", ".#...######.",
+     ".#...#....#.", ".#...#....#.", ".#...#....#.", ".#...#....#.", ".##########.", "............"},
     {"#..######...", ".#...###....", "..#..###....", "...#.###....", "....#.##....", "...#.#.##...",
      "..###.#.##..", ".......#....", ".....##.#...", ".....##..#..", ".....##...#.", ".....#.....#"},
 }};
@@ -588,17 +677,23 @@ void drawActionTexture(Render::CRenderContext& ctx, const SP<Render::ITexture>& 
     Render::IHyprRenderer::addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
 }
 
-CBox actionBox(const PHLMONITOR& monitor, size_t index, double progress) {
-    const double width = std::min(128.0, (monitor->m_size.x - 32) / DROP_ACTIONS.size());
-    const double panelWidth = width * DROP_ACTIONS.size() + 16;
-    return {monitor->m_position.x + (monitor->m_size.x - panelWidth) / 2 + index * (width + 8),
+CBox actionBox(const PHLMONITOR& monitor, size_t index, size_t count, double progress) {
+    constexpr double gap = 8;
+    const double gaps = gap * (count - 1);
+    const double width = std::min(128.0, (monitor->m_size.x - 32 - gaps) / count);
+    const double panelWidth = width * count + gaps;
+    return {monitor->m_position.x + (monitor->m_size.x - panelWidth) / 2 + index * (width + gap),
         monitor->m_position.y + 8 - PANEL_HEIGHT * (1 - progress), width, ACTION_HEIGHT};
 }
 
 std::optional<DropAction> actionAt(const PHLMONITOR& monitor, const Vector2D& point, double progress) {
-    for (size_t i = 0; i < DROP_ACTIONS.size(); ++i) {
-        if (actionBox(monitor, i, progress).containsPoint(point))
-            return DROP_ACTIONS[i];
+    const auto owner = resizeMode->window.lock();
+    if (!canUseTop(owner) || resizeMode->closing)
+        return std::nullopt;
+    const auto actions = dropActions(owner);
+    for (size_t i = 0; i < actions.count; ++i) {
+        if (actionBox(monitor, i, actions.count, progress).containsPoint(point))
+            return actions.items[i];
     }
     return std::nullopt;
 }
@@ -611,33 +706,38 @@ void drawActionPanel(const Event::SRenderStageEvent& event) {
         event.monitor != resizeMode->panelMonitor.lock())
         return;
     const auto owner = resizeMode->window.lock();
-    if (!owner)
+    if (!canUseTop(owner))
         return;
     const auto& monitor = event.monitor;
     auto& ctx = event.context->get();
     const auto offset = -monitor->m_position;
     const double scale = monitor->m_scale;
     const double progress = resizeMode->progress;
-    const auto first = actionBox(monitor, 0, progress);
-    const auto last = actionBox(monitor, DROP_ACTIONS.size() - 1, progress);
+    const auto actions = dropActions(owner);
+    const auto first = actionBox(monitor, 0, actions.count, progress);
+    const auto last = actionBox(monitor, actions.count - 1, actions.count, progress);
     drawRect(ctx, {first.x - 8, first.y - 8, last.x + last.w - first.x + 16, PANEL_HEIGHT},
         offset, scale, handleColors.surface, 12);
 
-    static std::array<SP<Render::ITexture>, ACTION_LABELS.size()> labels, icons;
+    static std::array<SP<Render::ITexture>, ACTION_LABELS.size()> labels, icons, activeIcons;
     static double labelScale = 0;
     static uint32_t labelColor = 0;
-    if (labelScale != scale || labelColor != handleColors.text) {
+    static uint32_t iconAccent = 0;
+    if (labelScale != scale || labelColor != handleColors.text || iconAccent != handleColors.accent) {
         for (size_t i = 0; i < labels.size(); ++i) {
             labels[i] = g_pHyprRenderer->renderText(ACTION_LABELS[i], color(handleColors.text), std::max(1, int(12 * scale)));
             icons[i] = actionIcon(i, handleColors.text);
+            activeIcons[i] = actionIcon(i, handleColors.accent);
         }
         labelScale = scale;
         labelColor = handleColors.text;
+        iconAccent = handleColors.accent;
     }
-    for (size_t i = 0; i < DROP_ACTIONS.size(); ++i) {
-        const auto box = actionBox(monitor, i, progress);
+    for (size_t i = 0; i < actions.count; ++i) {
+        const auto action = actions.items[i];
+        const auto box = actionBox(monitor, i, actions.count, progress);
         const bool highlighted = !resizeMode->closing && box.containsPoint(resizeMode->pointer);
-        const bool applied = actionActive(DROP_ACTIONS[i], owner);
+        const bool applied = actionActive(action, owner);
         auto background = box;
         if (applied) {
             drawRect(ctx, box, offset, scale, handleColors.accent, 8);
@@ -645,7 +745,7 @@ void drawActionPanel(const Event::SRenderStageEvent& event) {
         }
         drawRect(ctx, background, offset, scale, highlighted ? handleColors.selected : handleColors.container, applied ? 6 : 8);
 
-        const size_t label = DROP_ACTIONS[i] == DropAction::Pin && applied ? ACTION_LABELS.size() - 1 : i;
+        const size_t label = action == DropAction::Pin && applied ? ACTION_LABELS.size() - 1 : static_cast<size_t>(action);
         const auto center = (box.pos() + box.size() / 2 + offset) * scale;
         const auto texture = labels[label];
         const double iconSize = 14 * scale;
@@ -653,41 +753,14 @@ void drawActionPanel(const Event::SRenderStageEvent& event) {
         const bool showLabel = texture && texture->m_size.x + iconSize + gap + 8 * scale <= box.w * scale;
         const double groupWidth = showLabel ? iconSize + gap + texture->m_size.x : iconSize;
         const double left = center.x - groupWidth / 2;
-        if (icons[label])
-            drawActionTexture(ctx, icons[label], {left, center.y - iconSize / 2, iconSize, iconSize});
+        const auto icon = applied ? activeIcons[label] : icons[label];
+        if (icon)
+            drawActionTexture(ctx, icon, {left, center.y - iconSize / 2, iconSize, iconSize});
         if (showLabel)
             drawActionTexture(ctx, texture,
                 {left + iconSize + gap, center.y - texture->m_size.y / 2, texture->m_size.x, texture->m_size.y});
     }
 }
-
-struct Fade {
-    float opacity = 0;
-    float from = 0;
-    bool shown = false;
-    Time::steady_tp started{};
-
-    bool advance(Time::steady_tp now) {
-        const float target = shown ? 1.0F : 0.0F;
-        if (opacity == target)
-            return false;
-        const float elapsed = std::chrono::duration<float>(now - started).count();
-        const float duration = std::chrono::duration<float>(FADE_DURATION).count();
-        const float t = std::clamp(elapsed / duration, 0.0F, 1.0F);
-        opacity = std::lerp(from, target, t * t * (3 - 2 * t));
-        return opacity != target;
-    }
-
-    bool show(bool next, Time::steady_tp now) {
-        if (shown == next)
-            return false;
-        advance(now);
-        from = opacity;
-        shown = next;
-        started = now;
-        return true;
-    }
-};
 
 class ResizeDecoration : public IHyprWindowDecoration {
   public:
@@ -860,6 +933,14 @@ void advanceFades() {
             it = decorations.erase(it);
         }
     }
+    for (const auto& [window, entry] : titles) {
+        if (const auto grip = entry.grip.lock()) {
+            const float old = grip->fade.opacity;
+            animating |= grip->fade.advance(now);
+            if (old != grip->fade.opacity)
+                grip->damageEntire();
+        }
+    }
     if (hoverCanGrab() != couldGrab)
         updateCursor();
     if (animating)
@@ -906,6 +987,22 @@ void updateIndicators() {
         if (dirty) {
             if (const auto owner = window.lock(); owner && owner->mapped())
                 g_pHyprRenderer->damageWindow(owner);
+            changed = true;
+        }
+    }
+    for (const auto& [window, entry] : titles) {
+        const auto grip = entry.grip.lock();
+        if (!grip)
+            continue;
+        const auto matches = [&](const Handle& handle) {
+            return handle.top() && handle.window == window;
+        };
+        const bool nearby = (hover && matches(*hover)) || (mousePress && matches(mousePress->handle)) ||
+            std::ranges::any_of(touches, [&](const auto& touch) {
+                return matches(touch.second.handle) && (touch.second.ready || touch.second.deadline);
+            });
+        if (grip->fade.show(nearby, now)) {
+            grip->damageEntire();
             changed = true;
         }
     }
@@ -997,7 +1094,13 @@ void dropResizeMode(Vector2D point, bool clickedTarget = false) {
     const auto monitor = mode.panelMonitor.lock();
     const auto action = monitor ? actionAt(monitor, point, mode.progress) : std::nullopt;
     const bool dragged = mode.delta.size() >= (action ? DRAG_THRESHOLD : FREE_MOVE_THRESHOLD);
-    if (!canUseTop(owner) || !monitor || (!dragged && !(clickedTarget && action))) {
+    if (!canUseTop(owner) || !monitor || (mode.tablet && !action) || (!dragged && !(clickedTarget && action))) {
+        endResizeMode();
+        return;
+    }
+
+    if (action == DropAction::Minimize) {
+        resizeMode->minimize = true;
         endResizeMode();
         return;
     }
@@ -1016,10 +1119,17 @@ void dropResizeMode(Vector2D point, bool clickedTarget = false) {
     } else if (action == DropAction::Maximize) {
         moveToOutput();
         setMode(FSMODE_MAXIMIZED);
+    } else if (action == DropAction::Tile) {
+        moveToOutput();
+        if (owner->m_state & WINDOW_STATE_PINNED)
+            (void)Config::Actions::pinWindow(Config::Actions::TOGGLE_ACTION_DISABLE, owner);
+        setMode(FSMODE_NONE);
+        if (owner->layoutTarget()->floating())
+            g_layoutManager->changeFloatingMode(owner->layoutTarget());
     } else if (action == DropAction::Pin) {
         if (Fullscreen::controller()->isFullscreen(owner, FSMODE_FULLSCREEN))
             setMode(FSMODE_NONE);
-        if (floatForResize(owner)) {
+        if ((!mode.tablet || owner->layoutTarget()->floating()) && floatForResize(owner)) {
             moveToOutput();
             (void)Config::Actions::pinWindow(Config::Actions::TOGGLE_ACTION_TOGGLE, owner);
         }
@@ -1027,13 +1137,17 @@ void dropResizeMode(Vector2D point, bool clickedTarget = false) {
         if (Fullscreen::controller()->isFullscreen(owner, FSMODE_FULLSCREEN))
             setMode(FSMODE_NONE);
         if (const auto target = floatForResize(owner)) {
-            const auto box = target->position().translate(mode.delta);
-            moveToOutput();
-            target->setPositionGlobal(box);
-            target->warpPositionSize();
+            if (action == DropAction::Float) {
+                moveToOutput();
+            } else {
+                const auto box = target->position().translate(mode.delta);
+                moveToOutput();
+                target->setPositionGlobal(box);
+                target->warpPositionSize();
+            }
         }
     }
-    endResizeMode(true);
+    endResizeMode();
 }
 
 void pointerButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info) {
@@ -1047,7 +1161,8 @@ void pointerButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& in
         info.cancelled = true;
         if (mousePress && mousePress->handle.top() && resizeMode && !resizeMode->touch && !resizeMode->closing) {
             movePreview(point);
-            if (resizeMode && (mousePress->previewGrab || resizeMode->delta.size() >= DRAG_THRESHOLD)) {
+            if (resizeMode && (mousePress->previewGrab ||
+                    resizeMode->delta.size() >= (resizeMode->tablet ? 4 : DRAG_THRESHOLD))) {
                 const auto monitor = resizeMode->panelMonitor.lock();
                 const bool clickedTarget = mousePress->previewGrab && monitor &&
                     actionAt(monitor, mousePress->point, resizeMode->progress).has_value();
@@ -1186,11 +1301,31 @@ void touchDown(const ITouch::SDownEvent& event, Event::SCallbackInfo& info) {
     if (!monitor)
         return;
     const auto point = touchPoint(monitor, event.pos);
-    if (resizeMode && !resizeMode->touch && !mouseCaptured)
-        endResizeMode();
-    if (const auto hit = hitTest(point, TOUCH_SLOP)) {
+    std::optional<Handle> hit;
+    bool grabbingPreview = false;
+    if (resizeMode && !resizeMode->touch && !mouseCaptured && !resizeMode->closing) {
+        const auto owner = resizeMode->window.lock();
+        if (resizeMode->tablet && canUseTop(owner)) {
+            const auto* preview = owner->effects().transformers()->get<ResizePreview>();
+            const auto panelMonitor = resizeMode->panelMonitor.lock();
+            grabbingPreview = preview && (preview->transformedExtents(owner->getFullWindowBoundingBox()).containsPoint(point)
+                || (panelMonitor && actionAt(panelMonitor, point, resizeMode->progress)));
+            if (grabbingPreview) {
+                hit = Handle{owner, TOP_HANDLE};
+                resizeMode->touch = event.touchID;
+                resizeMode->start = point;
+                resizeMode->idleDeadline.reset();
+            }
+        }
+        if (!grabbingPreview)
+            endResizeMode();
+    }
+    if (!hit)
+        hit = hitTest(point, TOUCH_SLOP);
+    if (hit) {
         info.cancelled = true;
-        TouchContact pending{{*hit, point}, monitor, event.device, event, {}, Time::steadyNow() + HOLD_DELAY};
+        TouchContact pending{{*hit, point, false, grabbingPreview}, monitor, event.device, event, {},
+            grabbingPreview ? std::nullopt : std::optional(Time::steadyNow() + HOLD_DELAY), grabbingPreview};
         pending.down.device.reset();
         auto& contact = touches.insert_or_assign(event.touchID, std::move(pending)).first->second;
         // A consumed down never enters Hyprland's native contact tracking.
@@ -1200,6 +1335,7 @@ void touchDown(const ITouch::SDownEvent& event, Event::SCallbackInfo& info) {
                     forgetTouch(id);
             });
         contact.deviceRemoved = event.device->m_events.destroy.listen([id = event.touchID] { forgetTouch(id); });
+        updateIndicators();
         scheduleTouchHolds();
     }
 }
@@ -1220,10 +1356,12 @@ void touchMove(const ITouch::SMotionEvent& event, Event::SCallbackInfo& info) {
     }
     const auto point = touchPoint(monitor, event.pos);
     if (!contact.ready && contact.handle.top()) {
-        info.cancelled = true;
         if ((point - contact.point).size() > 10) {
-            contact.deadline.reset();
-            scheduleTouchHolds();
+            auto pending = std::move(contact);
+            forgetTouch(event.touchID);
+            replayTouchDown(pending);
+        } else {
+            info.cancelled = true;
         }
         return;
     }
@@ -1292,12 +1430,21 @@ void releaseTouch(int32_t id, Event::SCallbackInfo& info) {
     if (it == touches.end())
         return;
     auto contact = std::move(it->second);
-    if (contact.ready && resizeMode && resizeMode->touch == id)
-        dropResizeMode(contact.point);
+    if (contact.ready && resizeMode && resizeMode->touch == id) {
+        const auto monitor = resizeMode->panelMonitor.lock();
+        const bool clickedTarget = contact.previewGrab && monitor &&
+            actionAt(monitor, resizeMode->start, resizeMode->progress).has_value();
+        if (resizeMode->tablet && !contact.previewGrab && resizeMode->delta.size() < 4) {
+            resizeMode->touch.reset();
+            resizeMode->delta = {};
+            resizeMode->idleDeadline = Time::steadyNow() + IDLE_DISMISS_DELAY;
+            animatePreview();
+        } else {
+            dropResizeMode(contact.point, clickedTarget);
+        }
+    }
     forgetTouch(id);
     if (contact.ready || !canUseTop(contact.handle.window.lock()))
-        info.cancelled = true;
-    else if (contact.handle.top())
         info.cancelled = true;
     else
         replayTouchDown(contact);

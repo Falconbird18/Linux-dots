@@ -39,12 +39,12 @@ ShellRoot {
 
     Timer {
         id: configureDeadline
-        interval: 180
-        onTriggered: Qt.quit()
+        interval: 450
+        onTriggered: sweep.start()
     }
 
     Timer {
-        interval: 1450
+        interval: 1900
         running: true
         onTriggered: Qt.quit()
     }
@@ -61,7 +61,7 @@ ShellRoot {
         WlrLayershell.namespace: "surface11-rotation"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         mask: Region {}
-        color: "black"
+        color: "transparent"
 
         property int originalWidth: 0
         property int originalHeight: 0
@@ -75,6 +75,7 @@ ShellRoot {
         }
 
         Item {
+            id: frame
             anchors.fill: parent
             clip: true
 
@@ -88,6 +89,17 @@ ShellRoot {
                 smooth: true
                 readonly property bool rotated: scene.quarterTurn ? overlay.axisChanged : scene.committed
                 rotation: rotated ? scene.angle * (1 - overlay.progress) : 0
+                scale: {
+                    if (!rotated || width < 1 || height < 1)
+                        return 1;
+                    const radians = rotation * Math.PI / 180;
+                    const cosine = Math.abs(Math.cos(radians));
+                    const sine = Math.abs(Math.sin(radians));
+                    const viewportWidth = overlay.width + 2;
+                    const viewportHeight = overlay.height + 2;
+                    return Math.max((viewportWidth * cosine + viewportHeight * sine) / width,
+                                    (viewportWidth * sine + viewportHeight * cosine) / height);
+                }
             }
         }
 
@@ -102,14 +114,23 @@ ShellRoot {
             }
         }
 
+        NumberAnimation {
+            id: reveal
+            target: frame
+            property: "opacity"
+            to: 0
+            duration: 125
+            onFinished: Qt.quit()
+        }
+
         TabletMotion {
             id: sweep
             target: overlay
             property: "progress"
             from: 0
             to: 1
-            duration: 380
-            onFinished: Qt.quit()
+            duration: 270
+            onFinished: reveal.start()
         }
     }
 }

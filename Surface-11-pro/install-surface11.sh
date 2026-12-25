@@ -74,7 +74,6 @@ for helper in \
   input/tabletHome/TabletMinimizeEffect.qml \
   input/tabletHome/tablet-minimize.vert.qsb \
   input/tabletHome/TabletMotion.qml \
-  input/tabletHome/TabletLauncher.qml \
   input/tabletHome/TabletBackdrop.qml \
   input/tabletHome/TabletLock.qml \
   input/tabletHome/TabletLockCover.qml \
@@ -97,6 +96,8 @@ for helper in \
   input/tabletHome/HomeButton.qml \
   input/touch.lua \
   input/setup-autorotation.sh \
+  input/rotation.lua \
+  input/patch-virtual-keyboard.py \
   input/81-surface11-accelerometer.rules \
   input/surface11-autorotate.py \
   input/rotation-transition.qml \

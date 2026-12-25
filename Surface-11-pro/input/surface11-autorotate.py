@@ -85,7 +85,7 @@ def apply_rotation(panel, transform, rotate_panel):
 
 
 @contextmanager
-def rotation_overlay(panel, previous, target):
+def rotation_overlay(panel, previous, target, blocked=lambda: False):
     scene = Path(__file__).with_name('rotation-transition.qml')
     runtime = os.environ.get('XDG_RUNTIME_DIR')
     if not scene.is_file() or not runtime or previous not in range(4) or target not in range(4):
@@ -104,8 +104,13 @@ def rotation_overlay(panel, previous, target):
         overlay = None
         try:
             signal.write_text('waiting')
+            if blocked():
+                raise RuntimeError("Rotation inhibited")
             subprocess.run(['grim', '-o', panel, '-l', '0', str(snapshot)],
                            check=True, capture_output=True, timeout=0.7)
+            if blocked():
+                snapshot.unlink(missing_ok=True)
+                raise RuntimeError("Rotation inhibited")
             overlay = subprocess.Popen(['dms', 'qs', '-p', str(scene)], env={
                 **os.environ,
                 'SURFACE_ROTATION_PANEL': panel,
@@ -115,7 +120,7 @@ def rotation_overlay(panel, previous, target):
             deadline = time.monotonic() + 0.8
             while not ready.exists() and overlay.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.01)
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, RuntimeError, subprocess.SubprocessError):
             pass
         if overlay is not None and not ready.exists():
             overlay.kill()
@@ -126,7 +131,14 @@ def rotation_overlay(panel, previous, target):
         finally:
             if overlay is not None:
                 try:
-                    overlay.wait(timeout=0.8)
+                    deadline = time.monotonic() + 1.0
+                    while overlay.poll() is None and time.monotonic() < deadline:
+                        if blocked():
+                            break
+                        time.sleep(0.025)
+                    if overlay.poll() is None:
+                        overlay.kill()
+                    overlay.wait(timeout=0.2)
                 except subprocess.TimeoutExpired:
                     overlay.kill()
                     overlay.wait()
@@ -150,7 +162,9 @@ def pause_compositor_animations(cleanup):
         print(f'Could not pause Hyprland animations: {error}', flush=True)
 
 
-def reconcile_rotation(transform, applied):
+def reconcile_rotation(transform, applied, blocked=lambda: False, authorize=lambda: True):
+    if blocked():
+        return None
     monitors = json.loads(hypr('-j', 'monitors'))
     panel = next((m for m in monitors if m['name'].startswith('eDP-')
                   and not m.get('disabled', False) and m.get('dpmsStatus', True)), None)
@@ -159,7 +173,11 @@ def reconcile_rotation(transform, applied):
     desired = panel['name'], transform
     rotate_panel = panel.get('transform') != transform
     if rotate_panel:
-        with ExitStack() as cleanup, rotation_overlay(panel['name'], panel.get('transform'), transform) as signal:
+        if not authorize():
+            return None
+        with ExitStack() as cleanup, rotation_overlay(panel['name'], panel.get('transform'), transform, blocked) as signal:
+            if blocked():
+                return None
             if signal is not None:
                 pause_compositor_animations(cleanup)
             apply_rotation(*desired, True)
@@ -171,12 +189,35 @@ def reconcile_rotation(transform, applied):
     return desired
 
 
+def lock_pending(runtime, session):
+    try:
+        return (runtime / f'surface11-lock-{session}').read_text().strip() == 'locked'
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def dms_unlocked():
+    try:
+        result = subprocess.run(['dms', 'ipc', 'call', 'lock', 'isLocked'],
+                                text=True, capture_output=True, timeout=1)
+        return result.returncode == 0 and result.stdout.strip() == 'false'
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def watch_sensor(sensor, inhibit, stopping):
     state = SensorState()
     debounce = Debounce()
     waiting_since = next_check = time.monotonic()
     last_tick = time.clock_gettime(time.CLOCK_BOOTTIME)
     applied = None
+    session = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE', '')
+
+    def blocked():
+        return stopping() or inhibit.exists() or lock_pending(inhibit.parent, session)
+
     buffer = b''
     with selectors.DefaultSelector() as selector:
         selector.register(sensor.stdout, selectors.EVENT_READ)
@@ -190,7 +231,7 @@ def watch_sensor(sensor, inhibit, stopping):
                 # Require a new hold after suspend or a stalled event loop.
                 debounce.feed(None, now)
             last_tick = tick
-            inhibited = inhibit.exists()
+            inhibited = blocked()
             for key, _ in events:
                 chunk = os.read(key.fd, 65536)
                 if not chunk:
@@ -214,7 +255,7 @@ def watch_sensor(sensor, inhibit, stopping):
             next_check = now + 0.5
             try:
                 previous = applied
-                applied = reconcile_rotation(debounce.pending, applied)
+                applied = reconcile_rotation(debounce.pending, applied, blocked, dms_unlocked)
                 if applied is not None and applied != previous:
                     debounce.applied(time.monotonic())
             except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:

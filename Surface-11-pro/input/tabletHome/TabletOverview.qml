@@ -26,7 +26,7 @@ PanelWindow {
     exclusiveZone: 0
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "surface11-tablet-panel"
-    WlrLayershell.keyboardFocus: home.panel === "launcher" ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
 
     property string flightPhase: ""
     property rect overviewStart
@@ -37,6 +37,9 @@ PanelWindow {
     property real companionStartOpacity: 0
     property real dragTarget: 0
     property real dragHandoff: 0
+    property int entryFrames: 0
+    property int exitFrames: 0
+    property string queuedFlightSettle: ""
     readonly property real dragProgress: dragTarget * dragHandoff
     property real settleFromCover: 0
     property rect settleStart
@@ -612,7 +615,7 @@ PanelWindow {
     }
 
     function startOpenMotion() {
-        if (flightPhase !== "open" || !flightReady || overviewMotion.running)
+        if (flightPhase !== "open" || !flightReady || overviewMotion.running || exitFrames > 0)
             return;
         openDeadline.stop();
         overviewStart = home.windowGeometry(home.overviewWindow);
@@ -620,10 +623,8 @@ PanelWindow {
     }
     readonly property bool flightReady: !!overviewPreview.item?.hasContent
     onFlightReadyChanged: {
-        if (flightReady && flightPhase === "drag" && dragHandoff === 0 && !dragEntrance.running) {
-            overviewStart = home.windowGeometry(home.overviewWindow);
-            dragEntrance.start();
-        }
+        if (flightReady && flightPhase === "drag" && !home.overviewBackgroundHidden && entryFrames === 0)
+            entryFrames = 2;
         startOpenMotion();
     }
     readonly property real flightCover: flightPhase === "drag" ? dragProgress
@@ -632,6 +633,18 @@ PanelWindow {
     readonly property real overviewOpacity: flightPhase === "drag" ? 0
         : flightPhase === "overview" ? settleFromOpacity + (1 - settleFromOpacity) * settleProgress
         : flightPhase ? settleFromOpacity * (1 - settleProgress) : 1
+
+    function beginOverviewFlight(window) {
+        if (!window?.wayland || !home.canCaptureOverviewWindows)
+            return false;
+        overviewStart = home.windowGeometry(window);
+        dragTarget = 0;
+        dragHandoff = 0;
+        flightPhase = "drag";
+        home.overviewWindow = window;
+        home.presentOverview(window, true);
+        return true;
+    }
 
     function trackFlight(distance) {
         if (taskMode && !flightPhase) {
@@ -649,21 +662,23 @@ PanelWindow {
             if (PopoutService.notificationCenterPopout?.shouldBeVisible
                 || PopoutService.controlCenterPopout?.shouldBeVisible)
                 return;
-            const window = home.surfaceWindow();
-            if (!window?.wayland || !home.canCaptureOverviewWindows)
+            if (!beginOverviewFlight(home.surfaceWindow()))
                 return;
-            overviewStart = home.windowGeometry(window);
-            dragTarget = 0;
-            dragHandoff = 0;
-            flightPhase = "drag";
-            home.overviewWindow = window;
-            home.panel = "overview";
         }
         if (flightPhase === "drag")
             dragTarget = 1 - Math.exp(-Math.max(0, distance) / 0.25);
     }
 
     function settleFlight(phase) {
+        if (flightPhase === "drag" && !home.overviewBackgroundHidden) {
+            if (phase === "return") {
+                home.dismissPanel();
+            } else {
+                queuedFlightSettle = phase;
+                entryDeadline.restart();
+            }
+            return;
+        }
         const preview = overviewPreview.item;
         if (!flightReady || !preview || (phase === "overview" && !overviewCard)) {
             const window = home.overviewWindow;
@@ -709,6 +724,10 @@ PanelWindow {
         if (flightPhase === "minimize")
             home.finishMinimizeHandoff();
         minimizeStarted = false;
+        entryDeadline.stop();
+        entryFrames = 0;
+        exitFrames = 0;
+        queuedFlightSettle = "";
         dragEntrance.stop();
         overviewMotion.stop();
         openDeadline.stop();
@@ -759,7 +778,9 @@ PanelWindow {
         if (leave.running || flightPhase)
             return;
         if (home.panel === "overview" && home.canCaptureOverviewWindows) {
-            const window = home.surfaceWindow();
+            const foreground = home.overviewBackgroundWindow;
+            const window = foreground && foreground.workspace?.id === home.monitor?.activeWorkspace?.id
+                ? foreground : home.surfaceWindow();
             const index = taskCardIndex(window);
             const card = index >= 0 ? taskGrid.itemAtIndex(index) : null;
             if (window?.wayland && card?.previewItem) {
@@ -844,12 +865,6 @@ PanelWindow {
                         taskGrid.positionViewAtBeginning();
                     });
                 }
-                if (home.panel === "launcher") {
-                    Qt.callLater(() => {
-                        if (home.panel === "launcher")
-                            launcher.focusSearch();
-                    });
-                }
             }
         }
     }
@@ -881,26 +896,32 @@ PanelWindow {
         }
     }
 
-    // Fade the compositor surface so the live border and the bar crossfade with the blur.
+    // Fade the backdrop over the workspace after excluding the live foreground window.
     property PanelWindow overviewBackdrop: PanelWindow {
         screen: home.tabletScreen
+        id: backdrop
         visible: tabletPanel.visible && tabletPanel.taskMode && !tabletPanel.minimizeStarted
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
-        color: Theme.withAlpha(Theme.surface, 0.38)
+        // A transparent buffer at either endpoint avoids depending on the
+        // compositor receiving the opacity update before the surface commit.
+        color: backdrop.cover > 0 ? Theme.withAlpha(Theme.surface, 0.38) : "transparent"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "surface11-tablet-overview-backdrop"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         mask: Region {}
 
-        HyprlandWindow.opacity: {
+        HyprlandWindow.opacity: cover
+        readonly property real cover: {
+            if (!tabletPanel.taskMode || tabletPanel.minimizeStarted || tabletPanel.exitFrames > 0)
+                return 0;
             switch (tabletPanel.flightPhase) {
             case "minimize":
                 return tabletPanel.settleFromCover;
             case "drag":
             case "return":
             case "overview":
-                return tabletPanel.flightReady ? tabletPanel.flightCover : 0;
+                return home.overviewBackgroundHidden && tabletPanel.flightReady ? tabletPanel.flightCover : 0;
             case "open":
                 const fade = Math.max(0, (tabletPanel.settleProgress - 0.35) / 0.65);
                 return 1 - fade * fade * (3 - 2 * fade);
@@ -916,8 +937,7 @@ PanelWindow {
         width: home.homeWidth(parent.width, parent.height)
         spacing: 14
         property real sheetOpacity: 1
-        opacity: sheetOpacity * (tabletPanel.flightPhase === "drag" && !tabletPanel.flightReady
-            ? 0 : tabletPanel.overviewOpacity)
+        opacity: sheetOpacity * tabletPanel.overviewOpacity
         enabled: !leave.running && !home.overviewWindow
         focus: home.panel === "overview"
         Keys.onEscapePressed: tabletPanel.dismissAnimated()
@@ -950,13 +970,6 @@ PanelWindow {
                 easing.type: Easing.InQuad
             }
             onFinished: home.dismissPanel()
-        }
-
-        TabletLauncher {
-            id: launcher
-            home: tabletPanel.home
-            Layout.preferredWidth: Math.min(panelContent.width, 690)
-            onDismissRequested: tabletPanel.dismissAnimated()
         }
 
         Item {
@@ -1681,6 +1694,48 @@ PanelWindow {
         }
     }
 
+    FrameAnimation {
+        running: tabletPanel.entryFrames > 0
+        onTriggered: {
+            if (--tabletPanel.entryFrames > 0 || tabletPanel.flightPhase !== "drag" || !tabletPanel.flightReady)
+                return;
+            home.overviewBackgroundHidden = true;
+            entryDeadline.stop();
+            const phase = tabletPanel.queuedFlightSettle;
+            tabletPanel.queuedFlightSettle = "";
+            if (phase)
+                tabletPanel.settleFlight(phase);
+            else
+                dragEntrance.start();
+        }
+    }
+
+    Timer {
+        id: entryDeadline
+        interval: 220
+        onTriggered: {
+            const phase = tabletPanel.queuedFlightSettle;
+            const window = home.overviewWindow;
+            tabletPanel.clearFlight();
+            if (phase === "overview") {
+                home.overviewBackgroundHidden = true;
+                enter.restart();
+            } else {
+                home.dismissPanel();
+                if (phase === "minimize" && window)
+                    home.minimizeWindow(window);
+            }
+        }
+    }
+
+    FrameAnimation {
+        running: tabletPanel.exitFrames > 0
+        onTriggered: {
+            if (--tabletPanel.exitFrames === 0)
+                home.dismissPanel();
+        }
+    }
+
     Timer {
         id: openDeadline
         interval: 200
@@ -1710,7 +1765,9 @@ PanelWindow {
             if (phase === "overview") {
                 tabletPanel.clearFlight();
             } else if (phase !== "minimize") {
-                home.dismissPanel();
+                // Reveal the live window under its preview before unmapping the overlay.
+                tabletPanel.exitFrames = 2;
+                home.overviewBackgroundHidden = false;
             }
         }
     }

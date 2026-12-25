@@ -7,6 +7,20 @@ effects = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(effects)
 
 
+class EventDecoding(unittest.TestCase):
+    def test_invalid_packets_do_not_reach_gesture_recognition(self):
+        for payload in (
+            b'[]',
+            b'{"kind":"down","id":[],"x":0.5,"y":0.5}',
+            b'{"kind":"move","id":4,"x":NaN,"y":0.5}',
+            b'{"kind":"down","id":4,"x":0.5}',
+        ):
+            with self.subTest(payload=payload):
+                self.assertIsNone(effects.decode_event(payload))
+        self.assertEqual(effects.decode_event(b'{"kind":"up","id":4}'),
+                         {"kind": "up", "id": 4})
+
+
 class Gestures(unittest.TestCase):
     def setUp(self):
         self.swipe = effects.Swipe()

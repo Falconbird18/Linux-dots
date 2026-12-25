@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish tablet posture and manage touch feedback, cursor visibility, and dock auto-hide."""
+"""Publish tablet posture and manage touch feedback."""
 import fcntl
 import os
 from pathlib import Path
@@ -73,28 +73,6 @@ def write_tablet_mode(path, tablet):
     return True
 
 
-def set_dock_autohide():
-    """Keep the dock auto-hidden in both desktop and tablet modes."""
-    try:
-        result = subprocess.run(
-            ['dms', 'ipc', 'call', 'dock', 'autoHide'],
-            text=True, capture_output=True, timeout=4)
-        expected = 'BAR_AUTO_HIDE_SUCCESS'
-        return result.returncode == 0 and expected in result.stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
-def set_cursor_mode(tablet):
-    try:
-        result = subprocess.run(['hyprctl', 'eval',
-                                 'hl.config({cursor={invisible=' + ('true' if tablet else 'false') + '}})'],
-                                text=True, capture_output=True, timeout=3)
-        return result.returncode == 0 and result.stdout.strip() == 'ok'
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
 def stop_process(process):
     if process and process.poll() is None:
         process.terminate()
@@ -108,15 +86,10 @@ def stop_process(process):
 def main():
     effects = None
     stopped = False
-    dock_check = 0.0
-    last_mode = None
     last_tablet = None
     runtime = os.environ.get('XDG_RUNTIME_DIR')
     session = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE')
     mode_path = Path(runtime) / f'surface11-tablet-{session}' if runtime and session else None
-    refresh_path = Path(runtime) / f'surface11-cursor-{session}' if mode_path else None
-    last_refresh = 0
-
     def stop(*_):
         nonlocal stopped
         stopped = True
@@ -125,29 +98,9 @@ def main():
     signal.signal(signal.SIGINT, stop)
     try:
         while not stopped:
-            tablet, hide_cursor = input_modes()
+            tablet, _ = input_modes()
             if tablet != last_tablet and write_tablet_mode(mode_path, tablet):
                 last_tablet = tablet
-            if refresh_path:
-                try:
-                    refresh = refresh_path.stat().st_mtime_ns
-                except FileNotFoundError:
-                    refresh = 0
-                if refresh != last_refresh:
-                    dock_check = 0.0
-                    last_refresh = refresh
-            # Dux may start after this service or restart during the session.
-            # Retry failures, and reconcile once a minute after a successful call.
-            now = time.monotonic()
-            if hide_cursor != last_mode:
-                dock_check = 0.0
-                last_mode = hide_cursor
-            if now >= dock_check:
-                cursor_ok = set_cursor_mode(hide_cursor)
-                if set_dock_autohide() and cursor_ok:
-                    dock_check = now + 60
-                else:
-                    dock_check = now + 5
             if effects and effects.poll() is not None:
                 effects = None
             if effects is None:
@@ -156,7 +109,6 @@ def main():
     finally:
         write_tablet_mode(mode_path, False)
         stop_process(effects)
-        set_cursor_mode(False)
 
 
 if __name__ == '__main__':

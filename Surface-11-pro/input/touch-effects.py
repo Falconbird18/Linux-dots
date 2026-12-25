@@ -123,7 +123,8 @@ class Swipe:
 
 class TabletHome:
     def __init__(self, runtime_dir):
-        self.path = runtime_dir / 'surface11-tablet-gestures.sock'
+        session = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE', '')
+        self.path = runtime_dir / f'surface11-gest-{session}.sock'
         self.connection = None
 
     def send(self, **message):
@@ -143,18 +144,55 @@ class TabletHome:
         self.send(distance=distance)
 
 
+def decode_event(payload):
+    event = json.loads(payload)
+    if not isinstance(event, dict) or type(event.get('id')) is not int:
+        return None
+    kind = event.get('kind')
+    if kind not in ('down', 'move', 'up', 'cancel'):
+        return None
+    if kind in ('down', 'move'):
+        for axis in ('x', 'y'):
+            value = event.get(axis)
+            if type(value) not in (int, float) or not 0 <= value <= 1:
+                return None
+    return event
+
+
 def main():
-    path = Path(os.environ['XDG_RUNTIME_DIR']) / 'surface11-touch-events.sock'
+    runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+    session = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE', '')
+    path = runtime / f'surface11-touch-events-{session}.sock'
+    gate = runtime / f'surface11-lock-{session}'
     path.unlink(missing_ok=True)
     receiver = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     receiver.bind(str(path))
+    receiver.settimeout(0.2)
     os.chmod(path, 0o600)
+    # The compositor can retain the previous observer until the next login.
+    legacy = runtime / 'surface11-touch-events.sock'
+    try:
+        legacy.symlink_to(path.name)
+    except FileExistsError:
+        pass
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     tablet_home = TabletHome(path.parent)
     swipe = Swipe(tablet_home.track, lambda x, y: tablet_home.send(tap=[x, y]))
     try:
         while True:
-            event = json.loads(receiver.recv(4096))
+            try:
+                event = decode_event(receiver.recv(4096))
+            except (TimeoutError, ValueError):
+                event = None
+            try:
+                locked = gate.read_text().strip() == 'locked'
+            except FileNotFoundError:
+                locked = False
+            if locked and swipe.points:
+                swipe.cancel_bottom_drag()
+                swipe = Swipe(tablet_home.track, lambda x, y: tablet_home.send(tap=[x, y]))
+            if locked or event is None:
+                continue
             print(json.dumps(event), flush=True)
             direction = swipe.event(event, time.monotonic())
             if direction and not tablet_home.send(action=direction):
@@ -166,6 +204,8 @@ def main():
                     pass
     finally:
         receiver.close()
+        if legacy.is_symlink() and os.readlink(legacy) == path.name:
+            legacy.unlink(missing_ok=True)
         path.unlink(missing_ok=True)
 
 

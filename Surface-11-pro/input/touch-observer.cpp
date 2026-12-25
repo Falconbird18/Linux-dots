@@ -29,7 +29,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE) {
                                            serverHash, clientHash));
     const char* runtime = std::getenv("XDG_RUNTIME_DIR");
     if (!runtime) throw std::runtime_error("Missing XDG_RUNTIME_DIR");
-    auto path = std::string(runtime) + "/surface11-touch-events.sock";
+    const char* session = std::getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    if (!session) throw std::runtime_error("Missing Hyprland instance signature");
+    auto path = std::string(runtime) + "/surface11-touch-events-" + session + ".sock";
     if (path.size() >= sizeof(destination.sun_path)) throw std::runtime_error("Runtime path too long");
     destination.sun_family = AF_UNIX;
     std::strcpy(destination.sun_path, path.c_str());

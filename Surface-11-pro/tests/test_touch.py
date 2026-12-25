@@ -72,38 +72,13 @@ class TabletModeFile(unittest.TestCase):
             self.assertEqual(list(path.parent.iterdir()), [path])
 
 
-class DockMode(unittest.TestCase):
-    def test_dock_autohides(self):
-        with patch.object(touch.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'BAR_AUTO_HIDE_SUCCESS')) as run:
-            self.assertTrue(touch.set_dock_autohide())
-            self.assertEqual(run.call_args.args[0][-1], 'autoHide')
-
-    def test_unavailable_dock_is_retried(self):
-        with patch.object(touch.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'DOCK_NOT_FOUND')):
-            self.assertFalse(touch.set_dock_autohide())
-        with patch.object(touch.subprocess, 'run', side_effect=subprocess.TimeoutExpired('dms', 4)):
-            self.assertFalse(touch.set_dock_autohide())
-
-
-class CursorMode(unittest.TestCase):
-    def test_uses_lua_and_validates_reply(self):
-        with patch.object(touch.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'ok\n')) as run:
-            self.assertTrue(touch.set_cursor_mode(True))
-            self.assertEqual(run.call_args.args[0][1], 'eval')
-            self.assertIn('invisible=true', run.call_args.args[0][2])
-        with patch.object(touch.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'unknown request')):
-            self.assertFalse(touch.set_cursor_mode(False))
-
-
 class TouchService(unittest.TestCase):
-    def test_only_touch_effects_start_and_cursor_tracks_mode(self):
+    def test_touch_effects_start_once_and_posture_is_published(self):
         effects = MagicMock()
         effects.poll.return_value = None
         with (
-            patch.object(touch, 'write_tablet_mode'),
+            patch.object(touch, 'write_tablet_mode', return_value=True) as publish,
             patch.object(touch, 'input_modes', side_effect=[(True, True), (True, True), (False, False)]),
-            patch.object(touch, 'set_dock_autohide', return_value=True),
-            patch.object(touch, 'set_cursor_mode', return_value=True) as cursor,
             patch.object(touch.subprocess, 'Popen', return_value=effects) as start,
             patch.object(touch.time, 'sleep', side_effect=[None, None, KeyboardInterrupt]),
         ):
@@ -111,7 +86,7 @@ class TouchService(unittest.TestCase):
                 touch.main()
         scene = Path(touch.__file__).with_name('touch-effects.qml')
         start.assert_called_once_with(['dms', 'qs', '-p', str(scene)])
-        self.assertEqual([call.args[0] for call in cursor.call_args_list], [True, False, False])
+        self.assertEqual([call.args[1] for call in publish.call_args_list], [True, False, False])
         effects.terminate.assert_called_once()
 
 

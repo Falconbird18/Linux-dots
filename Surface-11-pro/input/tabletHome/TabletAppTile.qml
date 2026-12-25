@@ -72,9 +72,31 @@ Button {
     Behavior on opacity { NumberAnimation { duration: 130 } }
     Accessible.name: app?.name ?? qsTr("Add app to this slot")
 
+    function containsBadge(point) {
+        if (!badge.visible)
+            return false;
+        const local = badge.mapFromItem(tile, point.x, point.y);
+        const r = badge.radius;
+        const dx = Math.max(r - local.x, 0, local.x - (badge.width - r));
+        const dy = Math.max(r - local.y, 0, local.y - (badge.height - r));
+        return dx * dx + dy * dy <= r * r;
+    }
+
+    containmentMask: QtObject {
+        function contains(point) {
+            if (tile.containsBadge(point))
+                return true;
+            if (!removeButton.visible)
+                return false;
+            const local = removeButton.mapFromItem(tile, point.x, point.y);
+            return removeButton.contains(local);
+        }
+    }
+
     background: Item {}
 
     TabletIconButton {
+        id: removeButton
         visible: tile.showRemove
         z: 5
         x: Math.max(0, (tile.width - badge.width) / 2 - width / 3)

@@ -114,10 +114,15 @@ if resizeLibrary then
     hl.plugin.load(resizePlugin)
 end
 
--- Surface setup installs this module outside the shared dotfiles.
-local surfaceTouchPath = configHome .. "/hypr/surface11-touch.lua"
-local surfaceTouch = io.open(surfaceTouchPath, "r")
-if surfaceTouch then
-    surfaceTouch:close()
-    require(surfaceTouchPath)
+-- Surface setup installs these modules outside the shared dotfiles.
+local function requireOptionalSurfaceModule(name)
+    local path = configHome .. "/hypr/" .. name .. ".lua"
+    local file = io.open(path, "r")
+    if file then
+        file:close()
+        require(name)
+    end
 end
+
+requireOptionalSurfaceModule("surface11-touch")
+requireOptionalSurfaceModule("surface11-rotation")

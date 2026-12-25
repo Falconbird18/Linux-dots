@@ -4,7 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 spec = importlib.util.spec_from_file_location('autorotate', Path(__file__).resolve().parents[1] / 'input/surface11-autorotate.py')
 rotation = importlib.util.module_from_spec(spec)
@@ -122,6 +122,19 @@ class RotationTests(unittest.TestCase):
         self.assertFalse(debounce.ready(10.9))
         self.assertTrue(debounce.ready(11))
 
+    def test_lock_gate_prevents_any_compositor_action(self):
+        with patch.object(rotation, 'hypr') as ipc:
+            self.assertIsNone(rotation.reconcile_rotation(1, None, lambda: True))
+            ipc.assert_not_called()
+
+    def test_lock_during_overlay_setup_cancels_transform(self):
+        with (patch.object(rotation, 'hypr', return_value='[{"name":"eDP-1","transform":0}]'),
+              patch.object(rotation, 'rotation_overlay', return_value=nullcontext(None)),
+              patch.object(rotation, 'apply_rotation') as apply):
+            states = iter((False, True))
+            self.assertIsNone(rotation.reconcile_rotation(1, None, lambda: next(states)))
+            apply.assert_not_called()
+
     @patch.object(rotation, 'hypr', return_value='ok\n')
     def test_only_transform_changes_and_inputs_follow(self, ipc):
         rotation.apply_rotation('eDP-1', 3, True)
@@ -153,7 +166,7 @@ class RotationTests(unittest.TestCase):
                           patch.object(rotation, 'apply_rotation') as apply,
                           patch.object(rotation, 'pause_compositor_animations') as pause):
                         self.assertEqual(rotation.reconcile_rotation(1, ('eDP-1', 0)), ('eDP-1', 1))
-                    overlay.assert_called_once_with('eDP-1', 0, 1)
+                    overlay.assert_called_once_with('eDP-1', 0, 1, ANY)
                     apply.assert_called_once_with('eDP-1', 1, True)
                     if signal is not None:
                         pause.assert_called_once()

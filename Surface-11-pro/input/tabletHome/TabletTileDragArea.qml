@@ -15,6 +15,13 @@ MouseArea {
     property bool mouseDrag: false
     property point pressPoint
 
+    containmentMask: QtObject {
+        function contains(point) {
+            return typeof pointer.parent.containsBadge === "function"
+                && pointer.parent.containsBadge(pointer.mapToItem(pointer.parent, point.x, point.y));
+        }
+    }
+
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     pressAndHoldInterval: 340
     preventStealing: held || mouseDrag
@@ -51,7 +58,7 @@ MouseArea {
         if (held) {
             controller.updateDrag(pointer, mouse.x, mouse.y);
             held = false;
-            Qt.callLater(controller.finishDrag, true);
+            controller.finishDrag(true);
         }
         mouseDrag = false;
     }

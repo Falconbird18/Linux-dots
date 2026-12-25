@@ -2,6 +2,8 @@
 
 Run commands from `Surface-11-pro/`. See [the setup guide](../README.md) first.
 
+For planned changes and release tests, see the [Tempora Desktop 2.0 developer guide](../../docs/desktop-2.0.md).
+
 ## Hyprland auto-rotation
 
 The default `install` command repairs Bluetooth and installs auto-rotation before any kernel build.
@@ -103,9 +105,7 @@ Touch and auto-rotation setup require Dux Shell 2.2 with its Qt runtime.
 Touch setup installs the Dux Virtual Keyboard plugin and enables the user
 `ydotool.service`. The session-scoped `surface11-touch` service maps the built-in
 touch and pen input to `eDP-1` with Hyprland, while auto-rotation manages their
-transforms. The service checks keyboard availability and cover posture once per
-second to update tablet mode and cursor visibility. The Dux dock auto-hides in
-both modes.
+transforms. The service checks cover posture once per second to update tablet mode. Hyprland hides the cursor on touch. DMS manages desktop dock visibility.
 
 Tap the keyboard button beside the tablet navigation handle, press
 **Super+Ctrl+K**, or add **Virtual Keyboard** to the Dux bar. The plugin opens on

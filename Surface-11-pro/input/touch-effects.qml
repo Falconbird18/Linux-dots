@@ -6,7 +6,32 @@ import Quickshell.Wayland
 ShellRoot {
     id: root
     property var rings: ({})
+    readonly property string runtime: Quickshell.env("XDG_RUNTIME_DIR")
+    readonly property string session: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
+    readonly property bool locked: lockGate.loaded && lockGate.text().trim() === "locked"
+
+    onLockedChanged: {
+        if (locked)
+            clearRings();
+    }
+
+    function clearRings() {
+        for (const ring of Object.values(rings))
+            ring.destroy();
+        rings = {};
+    }
+
+    FileView {
+        id: lockGate
+        path: root.runtime && root.session ? root.runtime + "/surface11-lock-" + root.session : ""
+        watchChanges: true
+        preload: true
+        printErrors: false
+        onFileChanged: reload()
+    }
     function updateTouch(data) {
+        if (locked)
+            return;
         const key = String(data.id);
         let ring = rings[key];
         if (data.kind === "down") {
@@ -23,6 +48,7 @@ ShellRoot {
     }
     Process {
         running: true
+        onExited: root.clearRings()
         command: ["python3", Quickshell.shellDir + "/touch-effects.py"]
         stdout: SplitParser {
             onRead: data => {

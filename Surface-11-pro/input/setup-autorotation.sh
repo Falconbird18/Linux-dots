@@ -37,6 +37,7 @@ if [[ $(cat /sys/class/dmi/id/sys_vendor 2>/dev/null) == 'Microsoft Corporation'
 elif ! systemctl is-active --quiet iio-sensor-proxy.service; then
   sudo systemctl start iio-sensor-proxy.service
 fi
+install -Dm644 "$SCRIPT_DIR/rotation.lua" "$config_home/hypr/surface11-rotation.lua"
 install -Dm644 "$SCRIPT_DIR/surface11-autorotate.py" "$HOME/.local/lib/surface11/autorotate.py"
 install -Dm644 "$SCRIPT_DIR/rotation-transition.qml" "$HOME/.local/lib/surface11/rotation-transition.qml"
 install -Dm644 "$SCRIPT_DIR/tabletHome/TabletMotion.qml" "$HOME/.local/lib/surface11/TabletMotion.qml"
@@ -66,21 +67,15 @@ p = Path(sys.argv[1])
 s = p.read_text()
 begin = '-- SURFACE11_AUTOROTATE_BEGIN'
 end = '-- SURFACE11_AUTOROTATE_END'
-hook = begin + '''
-hl.layer_rule({ match = { namespace = "^surface11-rotation$" }, no_anim = true })
-
-hl.on("hyprland.start", function()
-    hl.exec_cmd("sh -c 'systemctl --user import-environment HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR WAYLAND_DISPLAY && systemctl --user restart surface11-autorotate.service'")
-end)
-
-hl.on("config.reloaded", function()
-    hl.exec_cmd("systemctl --user try-restart surface11-autorotate.service")
-end)
-''' + end
+hook = begin + '\nrequire("surface11-rotation")\n' + end
 if begin in s:
+    if 'requireOptionalSurfaceModule("surface11-rotation")' in s:
+        hook = ''
     first = s.index(begin)
     last = s.index(end, first) + len(end)
     updated = s[:first] + hook + s[last:]
+elif 'requireOptionalSurfaceModule("surface11-rotation")' in s:
+    updated = s
 else:
     p.with_name(p.name + '.before-surface11-rotation').write_text(s)
     updated = s + '\n' + hook + '\n'

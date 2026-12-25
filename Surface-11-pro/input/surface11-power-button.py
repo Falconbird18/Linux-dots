@@ -4,6 +4,7 @@ import json
 import select
 import struct
 import subprocess
+import sys
 import time
 
 DEVICE = "/dev/input/surface11-power-button"
@@ -146,5 +147,12 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["suspend"]:
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if secure_lock():
+                raise SystemExit(subprocess.call(["systemctl", "suspend"]))
+            time.sleep(0.1)
+        raise SystemExit("Suspend canceled because the desktop did not confirm its lock.")
     main()
     raise SystemExit("Surface power-button device disconnected")
