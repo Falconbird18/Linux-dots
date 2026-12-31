@@ -383,10 +383,10 @@ binary instead. Fish adds `~/.local/bin` to PATH for the wrapper and app menu.
 
 In Wayland sessions the wrapper defaults to XWayland (`xcb`) because Dragonfly
 editors use X11 windows. Both Qt platform variables are set consistently.
-With Hyprland's `force_zero_scaling`, it reads the focused monitor scale with a
-two-second timeout and supplies Qt's scale/DPI; explicit scale overrides are
-preserved. Restart MuseScore after changing monitor scale. To test native
-Wayland explicitly: `MU_QT_QPA_PLATFORM=wayland mscore`.
+Hyprland uses native pixels for XWayland and publishes X11 DPI based on the
+largest active display scale. X11 shares those settings across monitors. GTK
+widget scaling on X11 uses whole numbers. To test native Wayland, launch
+MuseScore with `MU_QT_QPA_PLATFORM=wayland mscore`.
 
 Full setup backs up the plugin registry, registers all installed Dragonfly VST3
 effects with a 30-second limit per effect, and verifies they are enabled.
