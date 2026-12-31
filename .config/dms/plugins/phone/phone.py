@@ -123,16 +123,14 @@ def pair_android(address, code):
 
 
 
-def mirror(serial, height, scale):
+def mirror(serial, height):
     if not any(device["id"] == serial and device["state"] == "device" for device in adb_devices()):
         raise ValueError("The selected Android device is disconnected or awaiting authorization.")
 
     height = int(height)
     env = os.environ.copy()
-    # Hyprland disables XWayland scaling in these dotfiles, so SDL needs physical pixels.
     # XWayland also allows SDL to use the cursor theme for this process alone.
     if env.get("DISPLAY"):
-        height = round(height * float(scale))
         env.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEODRIVER="x11", XCURSOR_THEME="PhoneDot",
                    XCURSOR_PATH=str(Path(__file__).resolve().parent / "icons"), XCURSOR_SIZE="24")
     os.execvpe("scrcpy", [

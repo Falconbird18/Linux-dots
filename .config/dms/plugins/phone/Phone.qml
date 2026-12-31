@@ -65,7 +65,7 @@ Item {
         step = "";
         status = "Opening phone screen…";
         const height = Math.round(Math.min(panel.displayHeight * 0.86, panel.displayHeight - 72));
-        mirror.exec(["python3", helper, "mirror", id, String(height), String(panel.displayScale)]);
+        mirror.exec(["python3", helper, "mirror", id, String(height)]);
     }
 
     function showMirror() {
@@ -209,7 +209,6 @@ Item {
     ApplicationWindow {
         id: panel
         readonly property int displayHeight: Screen.height > 0 ? Screen.height : 850
-        readonly property real displayScale: Screen.devicePixelRatio || 1
         title: "Phone"
         visible: false
         width: 464
