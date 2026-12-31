@@ -64,6 +64,9 @@ for helper in \
   input/touch-effects.py \
   input/touch-effects.qml \
   input/setup-touch.sh \
+  input/keyboard/build.sh \
+  input/keyboard/wayland-keyboard.cpp \
+  input/tabletHome/TabletKeyboard.qml \
   input/setup-power-button.sh \
   input/surface11-power-button.py \
   input/surface11-touch.py \

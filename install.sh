@@ -198,8 +198,11 @@ install_linked_config_dir() {
         printf 'Already installed: %s\n' "$dest"
         return
     fi
-    # Keep local files that have no counterpart in the checkout.
-    for child in "$dest"/*; do
+    # Old DMS drop-ins can override the shared settings. Back up that
+    # directory as-is instead of copying host overrides into the checkout.
+    local -a carry_forward=()
+    if [[ $relative != config/dms/config.d ]]; then carry_forward=("$dest"/*); fi
+    for child in "${carry_forward[@]}"; do
         [[ -e $src/${child##*/} || -L $src/${child##*/} ]] && continue
         [[ $relative == config/hypr/dms && ${child##*/} == outputs.lua ]] && continue
         if $DRY_RUN; then
@@ -321,14 +324,6 @@ if [[ $SETUP == guided || $SETUP == configs ]] && ! $DRY_RUN; then
     fi
     if $INSTALL_DESKTOP; then systemctl --user enable dms.service; fi
 fi
-if $INSTALL_DESKTOP; then
-    heading 'Restoring DMS plugins'
-    if $DRY_RUN; then
-        echo 'Would restore DMS plugins from packages/dms-plugins.lock.json.'
-    else
-        dms plugins restore "$REPO_DIR/packages/dms-plugins.lock.json"
-    fi
-fi
 if $INSTALL_PRINTING; then
     heading 'Setting up network printing'
     if $DRY_RUN; then
@@ -356,18 +351,17 @@ install_user_files() {
 }
 if $INSTALL_CONFIGS; then
     heading 'Installing configuration'
+    install_user_files .config "$CONFIG_HOME"
     resize_plugin="$CONFIG_HOME/hypr/plugins/window-resize.so"
-    plugin_action=install
-    if $CONFIGS_ONLY; then plugin_action=local; fi
     if $DRY_RUN; then
         printf 'Would set up the Hyprland resize plugin at %s\n' "$resize_plugin"
-        if ! $CONFIGS_ONLY; then echo 'Would install its pacman rebuild hook.'; fi
+        echo 'Would register it and any installed touch observer with the pacman rebuild hook.'
     elif $CONFIGS_ONLY && { ! command -v c++ >/dev/null || ! pkg-config --exists hyprland json-c; }; then
         echo 'Skipping the Hyprland resize plugin build. Its build dependencies are missing.'
     else
-        bash "$REPO_DIR/Surface-11-pro/input/update-hyprland-plugins.sh" "$plugin_action" window-resize "$resize_plugin"
+        bash "$REPO_DIR/Surface-11-pro/input/update-hyprland-plugins.sh" install window-resize "$resize_plugin"
+        bash "$REPO_DIR/Surface-11-pro/input/update-hyprland-plugins.sh" sync-existing touch-observer
     fi
-    install_user_files .config "$CONFIG_HOME"
     for src in "$REPO_DIR"/.local/bin "$REPO_DIR"/.local/share/applications; do
         [[ -d $src ]] || continue
         case "${src##*/}" in
@@ -390,6 +384,14 @@ else
     if $INSTALL_SCREEN_SHARING; then
         install_user_files .local/share/applications/fluxcast-miracast.desktop \
             "$DATA_HOME/applications/fluxcast-miracast.desktop"
+    fi
+fi
+if $INSTALL_DESKTOP; then
+    heading 'Restoring DMS plugins'
+    if $DRY_RUN; then
+        echo 'Would restore DMS plugins from packages/dms-plugins.lock.json.'
+    else
+        dms plugins restore "$REPO_DIR/packages/dms-plugins.lock.json"
     fi
 fi
 if $INSTALL_WALLPAPERS && [[ -d $REPO_DIR/wallpapers ]]; then
@@ -428,6 +430,7 @@ if $INSTALL_MUSESCORE_REVERB; then
 fi
 heading 'Setup complete'
 if $INSTALL_CONFIGS && ! $DRY_RUN; then
+    echo 'Run dms restart to apply the shared DMS settings in an active session.'
     echo 'Restart affected apps or run hyprctl reload to apply Hyprland changes.'
     echo 'Log in again to pick up session environment changes.'
 fi

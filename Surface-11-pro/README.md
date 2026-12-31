@@ -57,10 +57,9 @@ Swipe sideways to change pages.
 - Tap the **×** on a wiggling app to remove its shortcut from the grid. Tap **Done** to leave edit mode.
   Dux saves changes as you make them.
 
-Tap the keyboard icon beside the tablet navigation handle or press
-**Super+Ctrl+K** to toggle the Dux **Virtual Keyboard** plugin. You can also add
-its button to the Dux bar. The plugin opens on demand and uses `ydotool` to type
-into the focused app. The Dux lock screen has its own keyboard button.
+With Tablet Apps enabled, tapping a supported Wayland text field opens the
+Dux-themed on-screen keyboard when the cover is detached or folded and no external typing
+keyboard is connected. The Dux lock screen has its own keyboard button.
 
 The transparent tablet status strip shows the time on the left. Tap the
 Wi-Fi, Bluetooth, and volume indicators on the right to open Quick Settings.

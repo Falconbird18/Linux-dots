@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Window
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Hyprland._SurfaceExtensions
@@ -624,7 +625,9 @@ PanelWindow {
     readonly property bool flightReady: !!overviewPreview.item?.hasContent
     onFlightReadyChanged: {
         if (flightReady && flightPhase === "drag" && !home.overviewBackgroundHidden && entryFrames === 0)
-            entryFrames = 2;
+            entryFrames = 3;
+        if (entryFrames > 0)
+            contentItem.Window.window?.update();
         startOpenMotion();
     }
     readonly property real flightCover: flightPhase === "drag" ? dragProgress
@@ -855,6 +858,7 @@ PanelWindow {
                 });
             } else {
                 tabletPanel.clearFlight();
+                home.overviewBackgroundHidden = false;
                 if (home.panel)
                     enter.restart();
                 if (tabletPanel.taskMode) {
@@ -903,9 +907,7 @@ PanelWindow {
         visible: tabletPanel.visible && tabletPanel.taskMode && !tabletPanel.minimizeStarted
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
-        // A transparent buffer at either endpoint avoids depending on the
-        // compositor receiving the opacity update before the surface commit.
-        color: backdrop.cover > 0 ? Theme.withAlpha(Theme.surface, 0.38) : "transparent"
+        color: cover > 0 ? Theme.withAlpha(Theme.surface, 0.38) : "transparent"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "surface11-tablet-overview-backdrop"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
@@ -922,9 +924,10 @@ PanelWindow {
             case "return":
             case "overview":
                 return home.overviewBackgroundHidden && tabletPanel.flightReady ? tabletPanel.flightCover : 0;
-            case "open":
+            case "open": {
                 const fade = Math.max(0, (tabletPanel.settleProgress - 0.35) / 0.65);
                 return 1 - fade * fade * (3 - 2 * fade);
+            }
             default:
                 return panelContent.sheetOpacity;
             }
@@ -1561,11 +1564,7 @@ PanelWindow {
                     window: tabletPanel.companionWindow
                     crop: true
                     color: "transparent"
-                    property real captureOpacity: tabletPanel.flightReady && hasContent ? 1 : 0
-                    opacity: Math.max(0.001, captureOpacity * flight.companionOpacity)
-                    Behavior on captureOpacity {
-                        NumberAnimation { duration: 100; easing.type: Easing.OutCubic }
-                    }
+                    opacity: hasContent ? 1 : 0
                     x: flight.companionBounds.x
                     y: flight.companionBounds.y
                     width: flight.companionBounds.width
@@ -1694,11 +1693,25 @@ PanelWindow {
         }
     }
 
-    FrameAnimation {
-        running: tabletPanel.entryFrames > 0
-        onTriggered: {
-            if (--tabletPanel.entryFrames > 0 || tabletPanel.flightPhase !== "drag" || !tabletPanel.flightReady)
+    // Count submitted panel frames. Animation ticks can run before the first
+    // preview buffer is mapped, leaving only wallpaper behind the overlay.
+    Connections {
+        target: tabletPanel.contentItem.Window.window
+        enabled: tabletPanel.entryFrames > 0 || tabletPanel.exitFrames > 0
+        function onFrameSwapped() {
+            if (tabletPanel.exitFrames > 0) {
+                if (--tabletPanel.exitFrames === 0)
+                    home.dismissPanel();
+                else
+                    tabletPanel.contentItem.Window.window?.update();
                 return;
+            }
+            if (tabletPanel.entryFrames === 0 || tabletPanel.flightPhase !== "drag" || !tabletPanel.flightReady)
+                return;
+            if (--tabletPanel.entryFrames > 0) {
+                tabletPanel.contentItem.Window.window?.update();
+                return;
+            }
             home.overviewBackgroundHidden = true;
             entryDeadline.stop();
             const phase = tabletPanel.queuedFlightSettle;
@@ -1728,18 +1741,24 @@ PanelWindow {
         }
     }
 
-    FrameAnimation {
+    // An occluded output may stop presenting during the handoff.
+    Timer {
         running: tabletPanel.exitFrames > 0
-        onTriggered: {
-            if (--tabletPanel.exitFrames === 0)
-                home.dismissPanel();
-        }
+        interval: 150
+        onTriggered: home.dismissPanel()
     }
 
     Timer {
         id: openDeadline
         interval: 200
-        onTriggered: home.dismissPanel()
+        onTriggered: {
+            if (tabletPanel.flightReady) {
+                home.dismissPanel();
+            } else {
+                tabletPanel.startOpenMotion();
+                restart();
+            }
+        }
     }
 
     NumberAnimation {
@@ -1766,8 +1785,9 @@ PanelWindow {
                 tabletPanel.clearFlight();
             } else if (phase !== "minimize") {
                 // Reveal the live window under its preview before unmapping the overlay.
-                tabletPanel.exitFrames = 2;
+                tabletPanel.exitFrames = 4;
                 home.overviewBackgroundHidden = false;
+                tabletPanel.contentItem.Window.window?.update();
             }
         }
     }

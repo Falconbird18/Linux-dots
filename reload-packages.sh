@@ -541,12 +541,19 @@ for package in "${retry_foreign[@]}"; do
     failed=1
 done
 
+# Migrate standalone plugins and refresh the managed recipes after package updates.
+if $update; then
+    for plugin in window-resize touch-observer; do
+        run bash "$repo_dir/Surface-11-pro/input/update-hyprland-plugins.sh" sync-existing "$plugin" || failed=1
+    done
+fi
+
 if ((${#failed_foreign[@]})); then
     printf 'Foreign packages that failed: %s\n' "${failed_foreign[*]}" >&2
 fi
 
 if ((failed)); then
-    echo 'Some packages could not be installed or updated. Resolve the errors above before retrying.' >&2
+    echo 'Some packages or Hyprland plugins could not be installed or updated. Resolve the errors above before retrying.' >&2
     exit "$failed"
 fi
 if $dry_run; then exit 0; fi

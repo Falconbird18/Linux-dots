@@ -104,6 +104,12 @@ Apply this to the backing layer only. The portrait example requires 1.5× at the
 
 ## On-screen keyboard
 
+Tablet Apps now provides a Dux-themed keyboard backed by Wayland input-method
+and virtual-keyboard protocols. The Surface touch service publishes whether a
+physical typing keyboard is usable. Tablet Apps shows its keyboard upon
+text-input activation in an unlocked session with no usable physical keyboard.
+The lock screen retains its own keyboard.
+
 The [plugin lockfile](../packages/dms-plugins.lock.json) and installed copy agree on `virtualKeyboard` commit `605dbd5f`. Its startup check tests whether the command exists. The docked `KeyboardWindow.qml` asks for on-demand focus. Floating mode creates a normal window. The journal reported that `Keys` could not attach to that floating window, plus sizing deprecations. `Ydotool.qml` launches a separate process per key transition. These are investigation leads. The cause of failed typing has not been established.
 
 **Diagnose in this order, using a disposable test account and blank editor.**

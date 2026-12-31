@@ -17,6 +17,15 @@ if [[ $action != rebuild ]]; then
 fi
 
 case "$action" in
+    sync-existing)
+        case "$plugin" in
+            window-resize) output=${XDG_CONFIG_HOME:-$HOME/.config}/hypr/plugins/window-resize.so ;;
+            touch-observer) output=$HOME/.local/lib/surface11/touch-observer.so ;;
+        esac
+        if [[ -f $output || -L $output ]]; then
+            exec bash "$script_dir/update-hyprland-plugins.sh" install "$plugin" "$output"
+        fi
+        ;;
     install|local)
         output=${3:?Expected a plugin output path}
         [[ $EUID -ne 0 && $output == /* ]] || exit 2
@@ -66,5 +75,5 @@ case "$action" in
             exit "$status"
         fi
         ;;
-    *) echo 'Usage: update-hyprland-plugins.sh {install|local} PLUGIN OUTPUT' >&2; exit 2 ;;
+    *) echo 'Usage: update-hyprland-plugins.sh {install|local} PLUGIN OUTPUT | sync-existing PLUGIN' >&2; exit 2 ;;
 esac

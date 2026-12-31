@@ -193,8 +193,25 @@ Desktop setup registers the window-resize plugin with a pacman hook. Surface
 touch setup registers its observer with the same hook. After a Hyprland or
 related library upgrade, pacman rebuilds the registered plugins against the
 installed headers. The next Hyprland session loads the rebuilt libraries.
-Configuration-only sync preserves an existing hook-managed plugin. Rerun the
-corresponding setup when you change the plugin's source.
+Configuration sync registers the resize plugin when the build dependencies are
+available. The package updater registers existing plugins and refreshes their
+build recipes after package upgrades.
+
+If you previously ran only configuration setup, register the existing plugins
+from the repository root to enable automatic rebuilds without reinstalling the
+desktop.
+
+```sh
+bash Surface-11-pro/input/update-hyprland-plugins.sh install window-resize \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/plugins/window-resize.so"
+# Run this on a Surface with touch support already set up.
+bash Surface-11-pro/input/update-hyprland-plugins.sh install touch-observer \
+  "$HOME/.local/lib/surface11/touch-observer.so"
+```
+
+Log out and back in after registering the plugins or upgrading Hyprland.
+If a future Hyprland release changes the plugin API and a rebuild fails,
+pacman reports the build error and the plugin source may need updating.
 
 ### Screen sharing
 
@@ -324,13 +341,20 @@ The previous live directory is backed up, and files present only in the live
 directory are carried forward. Review any live edits you want to keep before
 syncing, including local changes to `hyprland.lua`, which is installed by copy.
 
-Each app window shows a centered resize handle just inside its top edge. Click the handle
-with the primary mouse button or hold it with a finger for 650 ms. The handle
+The centered resize handle fades in when you hover or touch near the app’s top edge
+and fades out when the interaction ends. Click the handle with the primary mouse
+button or hold it with a finger for 650 ms. The handle
 expands and brightens, a rounded app bar rises from behind the window, the window preview shrinks to 75% of its original size,
-and a system bar slides down with **Fullscreen**, **Pin**, and **Maximize**. The
-handle and bars follow the DMS color palette.
+and a system bar slides down. The handle and bars follow the DMS color palette.
 
-Drag the preview onto a button and release to apply it. With the mouse, you can
+On the built-in display in tablet mode, the bar shows **Float**, **Maximize**, and
+**Minimize**. A floating window also shows **Pin**. Hold and drag the preview onto
+an action, or hold and release the handle to open the bar and tap a button.
+Release the preview away from a button to return it to its original size and
+position.
+
+The desktop bar offers **Fullscreen**, **Pin**, and **Maximize**. Drag the
+preview onto a button and release to apply it. With the mouse, you can
 drag from the initial press or click first and grab the preview afterward. Pin
 toggles whether a floating window stays visible across workspaces. Drop elsewhere
 after dragging to move the window as floating. Click outside the preview to
@@ -346,16 +370,20 @@ Hold the mouse pointer or a finger still near a window corner or the center of
 the left or right side for 650 ms to reveal its inset resize handle. Moving before the handle
 appears restarts the hold. Drag with the primary mouse button or with a finger to
 resize the window as floating. Multiple touch contacts can hold different handles.
-Maximized windows also support resizing. The installer
-builds the resize plugin against the installed Hyprland version. After a
-Hyprland upgrade, run `./install.sh configs` and start a new Hyprland session.
+Maximized windows also support resizing. The pacman hook rebuilds the registered
+resize plugin against the installed Hyprland version.
 
-To share DMS shell preferences too, put the keys you want to share in
-`.config/dms/config.d/00-shared.json` in the checkout, then run the installer
-and restart DMS. The installer links the `config.d` directory. DMS saves edits
-to keys defined in the drop-in back to that file and uses its local
-`settings.json` for keys absent from the drop-ins. Later drop-ins take
-precedence. Review any machine-specific values before committing.
+Both laptops use the DMS preferences in
+`.config/dms/config.d/00-shared.json`. The installer links that directory from
+the checkout and backs up a previous drop-in directory so its overrides do not
+mask the shared settings. The file contains the Surface’s bar, dock, launcher,
+theme, and widget preferences. The Surface tablet widget and hardware-specific
+power settings stay in local DMS settings. Display resolution and scaling are
+applied separately through the selected Hyprland display profile.
+
+After syncing an active session, run `hyprctl reload` and `dms restart`.
+DMS saves edits to shared keys back to the drop-in. Review those changes before
+committing. Settings outside the drop-in stay in the local `settings.json`.
 
 The installer copies other configurations and retains unrelated files.
 Replaced files and symlinks are backed up under

@@ -2,7 +2,7 @@
     "id": "tabletHome",
     "name": "Tablet Apps",
     "description": "Tablet Home gestures and dock, with an app grid for the DMS desktop.",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "author": "Linux-dots",
     "type": "composite",
     "settings": "./TabletHomeSettings.qml",
@@ -10,7 +10,8 @@
     "requires_dms": ">=2.1.0",
     "permissions": [
         "settings_read",
-        "settings_write"
+        "settings_write",
+        "process"
     ],
     "capabilities": [
         "daemon",

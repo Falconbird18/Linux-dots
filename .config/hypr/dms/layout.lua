@@ -20,6 +20,11 @@ hl.config({
 			size = 7,
 			passes = 3,
 			proportional = true,
+			enabled = true,
+			variant = "acrylic",
+			acrylic = {
+				clarity = 0,
+			},
 		},
 		wobble = {
 			enabled = true,

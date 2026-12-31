@@ -102,15 +102,19 @@ bash install-surface11.sh touch
 ```
 
 Touch and auto-rotation setup require Dux Shell 2.2 with its Qt runtime.
-Touch setup installs the Dux Virtual Keyboard plugin and enables the user
-`ydotool.service`. The session-scoped `surface11-touch` service maps the built-in
-touch and pen input to `eDP-1` with Hyprland, while auto-rotation manages their
-transforms. The service checks cover posture once per second to update tablet mode. Hyprland hides the cursor on touch. DMS manages desktop dock visibility.
+Touch setup installs the Tablet Apps keyboard and builds its Wayland input helper.
+The session-scoped `surface11-touch` service
+maps the built-in touch and pen input to `eDP-1` with Hyprland, while auto-rotation
+manages their transforms. The service checks keyboard and cover posture once per
+second. Hyprland hides the cursor on touch. DMS manages desktop dock visibility.
 
-Tap the keyboard button beside the tablet navigation handle, press
-**Super+Ctrl+K**, or add **Virtual Keyboard** to the Dux bar. The plugin opens on
-demand and types into the focused app through `ydotool`. Keep using the keyboard
-beside the password field on the Dux lock screen.
+With Tablet Apps enabled in Dux, selecting a supported Wayland text field opens
+the themed keyboard if the cover is detached or folded and no external typing
+keyboard is connected. The keyboard reserves space along the bottom edge and
+keeps focus in the selected field. It offers number and symbol rows, a numeric
+layout for number fields, and address keys for URL and email fields. Applications
+without Wayland text-input support do not trigger it.
+The Dux lock screen keeps its own keyboard beside the password field.
 
 With or without a keyboard attached:
 
@@ -178,6 +182,7 @@ python3 -B -m unittest discover -s tests -p 'test_*.py'
 qmllint -I /usr/lib/qt6/qml input/touch-effects.qml
 ```
 
-On the actual Surface, test the Virtual Keyboard toggle and typing, ordinary
-taps, touch rings, three-finger swipes, screen rotation, keyboard reconnect,
-and lock/unlock.
+On the actual Surface, test keyboard appearance and typing in a native Wayland text field,
+then leave the field and reconnect the cover to check that it closes. Check the
+same behavior with an external keyboard and test lock/unlock separately. Also
+verify taps, touch rings, three-finger swipes, and rotation.

@@ -65,9 +65,9 @@ class TabletModeFile(unittest.TestCase):
     def test_replaces_state_and_clears_on_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'tablet'
-            touch.write_tablet_mode(path, True)
+            touch.write_input_state(path, True)
             self.assertEqual(path.read_text(), '1\n')
-            touch.write_tablet_mode(path, False)
+            touch.write_input_state(path, False)
             self.assertEqual(path.read_text(), '0\n')
             self.assertEqual(list(path.parent.iterdir()), [path])
 
@@ -77,8 +77,9 @@ class TouchService(unittest.TestCase):
         effects = MagicMock()
         effects.poll.return_value = None
         with (
-            patch.object(touch, 'write_tablet_mode', return_value=True) as publish,
+            patch.object(touch, 'write_input_state', return_value=True) as publish,
             patch.object(touch, 'input_modes', side_effect=[(True, True), (True, True), (False, False)]),
+            patch.dict(touch.os.environ, {'XDG_RUNTIME_DIR': '/run/user/test', 'HYPRLAND_INSTANCE_SIGNATURE': 'test'}),
             patch.object(touch.subprocess, 'Popen', return_value=effects) as start,
             patch.object(touch.time, 'sleep', side_effect=[None, None, KeyboardInterrupt]),
         ):
@@ -86,7 +87,12 @@ class TouchService(unittest.TestCase):
                 touch.main()
         scene = Path(touch.__file__).with_name('touch-effects.qml')
         start.assert_called_once_with(['dms', 'qs', '-p', str(scene)])
-        self.assertEqual([call.args[1] for call in publish.call_args_list], [True, False, False])
+        self.assertEqual(
+            [(call.args[0].name, call.args[1]) for call in publish.call_args_list],
+            [('surface11-tablet-test', True), ('surface11-keyboard-test', True),
+             ('surface11-tablet-test', False), ('surface11-keyboard-test', False),
+             ('surface11-keyboard-test', False), ('surface11-tablet-test', False)],
+        )
         effects.terminate.assert_called_once()
 
 

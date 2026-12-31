@@ -36,7 +36,7 @@ def tablet_switch(root):
 
 
 def input_modes(root=Path('/sys/class/input')):
-    """Return (tablet posture, hide the pointer)."""
+    """Return (tablet posture, no usable physical keyboard)."""
     folded = tablet_switch(root)
     cover = False
     external = False
@@ -54,7 +54,7 @@ def input_modes(root=Path('/sys/class/input')):
     return tablet, tablet and not external
 
 
-def write_tablet_mode(path, tablet):
+def write_input_state(path, enabled):
     """Publish a complete snapshot for Dux even if it starts after this service."""
     if path is None:
         return True
@@ -62,13 +62,13 @@ def write_tablet_mode(path, tablet):
         with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as state:
             temporary = Path(state.name)
             try:
-                state.write('1\n' if tablet else '0\n')
+                state.write('1\n' if enabled else '0\n')
                 state.flush()
                 temporary.replace(path)
             finally:
                 temporary.unlink(missing_ok=True)
     except OSError as error:
-        print(f'Could not publish tablet mode: {error}', flush=True)
+        print(f'Could not publish Surface input state: {error}', flush=True)
         return False
     return True
 
@@ -87,9 +87,12 @@ def main():
     effects = None
     stopped = False
     last_tablet = None
+    last_keyboard_absent = None
     runtime = os.environ.get('XDG_RUNTIME_DIR')
     session = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE')
     mode_path = Path(runtime) / f'surface11-tablet-{session}' if runtime and session else None
+    keyboard_path = Path(runtime) / f'surface11-keyboard-{session}' if runtime and session else None
+
     def stop(*_):
         nonlocal stopped
         stopped = True
@@ -98,16 +101,20 @@ def main():
     signal.signal(signal.SIGINT, stop)
     try:
         while not stopped:
-            tablet, _ = input_modes()
-            if tablet != last_tablet and write_tablet_mode(mode_path, tablet):
+            tablet, physical_keyboard_absent = input_modes()
+            if tablet != last_tablet and write_input_state(mode_path, tablet):
                 last_tablet = tablet
+            if (physical_keyboard_absent != last_keyboard_absent
+                    and write_input_state(keyboard_path, physical_keyboard_absent)):
+                last_keyboard_absent = physical_keyboard_absent
             if effects and effects.poll() is not None:
                 effects = None
             if effects is None:
                 effects = subprocess.Popen(['dms', 'qs', '-p', str(Path(__file__).with_name('touch-effects.qml'))])
             time.sleep(1)
     finally:
-        write_tablet_mode(mode_path, False)
+        write_input_state(keyboard_path, False)
+        write_input_state(mode_path, False)
         stop_process(effects)
 
 

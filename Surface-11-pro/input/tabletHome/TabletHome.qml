@@ -134,10 +134,15 @@ Item {
     readonly property bool sessionLocked: IdleService.isShellLocked || SessionService.locked
                                           || SessionService.lockedHint || tabletLock.locked
     readonly property bool available: tabletScreen !== null && !sessionLocked
+    TabletKeyboard {
+        targetScreen: root.tabletScreen
+        unlocked: !root.sessionLocked
+        eligibilityPath: root.runtimeDir && root.session ? root.runtimeDir + "/surface11-keyboard-" + root.session : ""
+    }
+
     onSessionLockedChanged: {
         publishRotationGate();
         if (sessionLocked) {
-            Quickshell.execDetached(["dms", "ipc", "call", "virtualKeyboard", "close"]);
             Quickshell.execDetached(["dms", "ipc", "call", "spotlight", "close"]);
             unlockHomeMotion.stop();
             unlockHomeScale = homeEntranceScale;
@@ -299,19 +304,6 @@ Item {
     }
     onPanelChanged: wakeNavigation()
     onAutoHideNavigationChanged: wakeNavigation()
-    readonly property var keyboardPalette: ({
-        surface: Theme.surface.toString(),
-        key: Theme.surfaceContainerHigh.toString(),
-        ink: Theme.surfaceText.toString(),
-        accent: Theme.primary.toString(),
-        accentInk: Theme.primaryText.toString()
-    })
-
-    onKeyboardPaletteChanged: {
-        if (chromeReady && keyboardPaletteFile.path)
-            keyboardPaletteFile.setText(JSON.stringify(keyboardPalette));
-    }
-
     readonly property string duxIconPalette: Theme.primary.toString() + " " + Theme.primaryText.toString()
     property string generatedIconPalette: ""
     property string pendingIconPalette: ""
@@ -923,8 +915,6 @@ Item {
             pluginService.savePluginState(pluginId, "desktopChrome", chromeSnapshot);
         }
         Qt.callLater(ensureDesktopWidgets);
-        if (keyboardPaletteFile.path)
-            keyboardPaletteFile.setText(JSON.stringify(keyboardPalette));
         syncDesktopChrome();
     }
 
@@ -1119,39 +1109,7 @@ Item {
         query = "";
     }
 
-    Timer {
-        id: keyboardDebounce
-        interval: 300
-    }
-
-    Process {
-        id: keyboardToggle
-        command: ["dms", "ipc", "call", "virtualKeyboard", "toggle"]
-        onExited: code => {
-            if (code !== 0)
-                Quickshell.execDetached(["dms", "ipc", "call", "toast", "errorWith",
-                    qsTr("Virtual Keyboard"), qsTr("DMS could not open the keyboard.")]);
-        }
-    }
-
-    function toggleVirtualKeyboard() {
-        if (!available || keyboardToggle.running || keyboardDebounce.running)
-            return;
-        keyboardDebounce.restart();
-        keyboardToggle.running = true;
-    }
-
     function onObservedTap(x, y) {
-        if (available && tabletNavigation.visible) {
-            const panelLeft = (tabletScreen.width - tabletNavigation.width) / 2;
-            const panelTop = tabletScreen.height - tabletNavigation.height;
-            const point = keyboardButton.mapFromItem(tabletNavigation.contentItem,
-                x * tabletScreen.width - panelLeft, y * tabletScreen.height - panelTop);
-            if (keyboardButton.contains(point)) {
-                toggleVirtualKeyboard();
-                return;
-            }
-        }
         tabletPanel.dismissOnEmptyTap(Qt.point(x * tabletPanel.width, y * tabletPanel.height));
     }
 
@@ -1619,13 +1577,6 @@ Item {
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
-    }
-
-    FileView {
-        id: keyboardPaletteFile
-        path: root.runtimeDir && root.session ? root.runtimeDir + "/surface11-keyboard-palette-" + root.session : ""
-        atomicWrites: true
-        printErrors: false
     }
 
     Timer {
@@ -2110,7 +2061,6 @@ Item {
 
         mask: Region {
             Region { item: workspaceHandle }
-            Region { item: keyboardButton }
         }
 
         Item {
@@ -2143,18 +2093,6 @@ Item {
                 opacity: !root.autoHideNavigation || root.navigationVisible ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
             }
-        }
-
-        TabletIconButton {
-            id: keyboardButton
-            anchors.left: workspaceHandle.right
-            anchors.leftMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
-            width: 48
-            height: 48
-            iconName: "keyboard"
-            Accessible.name: qsTr("Toggle Virtual Keyboard")
-            onClicked: root.toggleVirtualKeyboard()
         }
     }
 
@@ -2326,11 +2264,10 @@ Item {
         property bool editable: false
         readonly property alias drawerButton: drawerButton
         readonly property bool showDrawer: !editable || !root.editing
-        readonly property bool showKeyboard: editable && !root.editing
         readonly property bool showEdit: editable && !root.editing && root.canEditHome
         readonly property bool editingDock: editable && root.editing
         readonly property int pinCells: editingDock ? Math.min(root.dockLimit, root.dockApps.length + 1) : entries.length
-        readonly property int count: pinCells + (showDrawer ? 1 : 0) + (showEdit ? 1 : 0) + (showKeyboard ? 1 : 0)
+        readonly property int count: pinCells + (showDrawer ? 1 : 0) + (showEdit ? 1 : 0)
         readonly property real cell: Math.min(58, (availableWidth - 20 - 3 * Math.max(0, count - 1)) / Math.max(1, count))
 
         implicitWidth: icons.implicitWidth + 20
@@ -2417,15 +2354,6 @@ Item {
                 ToolTip.visible: hovered
                 ToolTip.text: Accessible.name
                 onClicked: root.startEditing()
-            }
-
-            TabletIconButton {
-                visible: bar.showKeyboard
-                Layout.preferredWidth: bar.cell
-                Layout.preferredHeight: 58
-                iconName: "keyboard"
-                Accessible.name: qsTr("Toggle Virtual Keyboard")
-                onClicked: root.toggleVirtualKeyboard()
             }
 
             TabletIconButton {

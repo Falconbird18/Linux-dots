@@ -91,6 +91,10 @@ hl.window_rule({ match = { class = "^(zoom)$" }, float = true })
 hl.layer_rule({ match = { namespace = "^(quickshell)$" }, no_anim = true })
 hl.layer_rule({ match = { namespace = "^dms:.*" }, no_anim = true })
 
+-- Disable flicker
+hl.layer_rule({ match = { namespace = "^surface11-tablet-panel$" }, no_anim = true })
+hl.layer_rule({ match = { namespace = "^surface11-tablet-overview-backdrop$" }, no_anim = true })
+
 require("dms.colors")
 require("dms.outputs")
 require("dms.layout")
