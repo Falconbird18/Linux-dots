@@ -106,9 +106,9 @@ missing packages without refreshing and upgrading the system.
 ./reload.sh
 ```
 
-If an AUR package fails, reload finishes the other installs and retries it
-once. Remaining failures are reported by package name. Yay’s exit status
-alone is generic. The lines above it usually show the cause.
+Reload retries recognized Dux package conflicts immediately. It finishes the
+other installs before retrying AUR failures it could not resolve. Remaining
+failures are reported by package name.
 
 For Dux package renames, reload reads pacman's file-conflict output and
 verifies the file owner with `pacman -Qoq`. It can remove an allowlisted

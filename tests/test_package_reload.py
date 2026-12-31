@@ -71,6 +71,52 @@ esac""",
             self.assertEqual(result.returncode, 2)
             self.assertIn("linux-lts is managed by the host OS", result.stderr)
 
+    def test_reload_retries_verified_search_conflict_before_other_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "packages.conf"
+            manifest.write_text("foreign dux-search-bin\nforeign dux-calendar-bin\n")
+            tools = {
+                "pacman": """case "$*" in
+    -Qq) printf '%s\n' base-devel flatpak git mesa vulkan-intel vulkan-radeon ;;
+    '-Q -- dsearch-bin'|'-Qq -- dsearch-bin')
+        [ ! -f "$MOCK_ROOT/removed" ] && echo 'dsearch-bin 2.0.0-1' ;;
+    '-Qq -- '*) exit 0 ;;
+    *) exit 99 ;;
+esac""",
+                "sudo": """case "$*" in
+    '-v'|'pacman -Syu --needed --noconfirm --') ;;
+    'pacman -R --noconfirm -- dsearch-bin')
+        echo remove >> "$MOCK_ROOT/commands"
+        touch "$MOCK_ROOT/removed" ;;
+    *) exit 99 ;;
+esac""",
+                "flatpak": '[ "$1" = list ]',
+                "yay": """for package do :; done
+echo "$package" >> "$MOCK_ROOT/commands"
+if [ "$package" = dux-search-bin ] && [ ! -f "$MOCK_ROOT/removed" ]; then
+    echo ':: dux-search-bin-2.2.1-1 and dsearch-bin-2.0.0-1 are in conflict (dsearch). Remove dsearch-bin? [y/N] error: unresolvable package conflicts detected'
+    echo ':: dux-search-bin-2.2.1-1 and dsearch-bin-2.0.0-1 are in conflict'
+    exit 1
+fi""",
+            }
+            for name, body in tools.items():
+                executable = root / name
+                executable.write_text(f"#!/bin/sh\n{body}\n")
+                executable.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}",
+                       HOME=directory, XDG_CONFIG_HOME=directory, MOCK_ROOT=directory)
+            result = subprocess.run(
+                [REPO / "reload.sh", "--device", "auto", "--config", manifest],
+                env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(
+                (root / "commands").read_text().splitlines(),
+                ["dux-search-bin", "remove", "dux-search-bin", "dux-calendar-bin"],
+            )
+            self.assertIn("Resolved package conflicts for dux-search-bin", result.stdout)
+
     def test_yay_prerequisite_prefers_repository_and_skips_existing_binary(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

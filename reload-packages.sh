@@ -379,10 +379,16 @@ if $update; then ensure_yay "$dry_run"; fi
 # Collect pacman's reported blockers. A file conflict is eligible for automatic
 # recovery only when the package database confirms the old debug package owns it.
 record_foreign_conflicts() {
-    local package=$1 log=$2 line incoming path owner actual_owner blocker allowlist
+    local package=$1 log=$2 line incoming path owner actual_owner blocker allowlist predecessor= left right
     local file_conflict='^([^:[:space:]]+): (/.+) exists in filesystem \(owned by ([^ )]+)\)'
+    local runtime_conflict='^:: ([^[:space:]]+) and ([^[:space:]]+) are in conflict([[:space:]]|$)'
     local -A candidates=()
-    local unrelated_file_conflict=false
+    local unrelated_conflict=false
+    if [[ $package == dux-search-bin &&
+          ! ${desired_packages[dsearch-bin]+present} && ! ${local_packages[dsearch-bin]+present} ]]; then
+        predecessor=$(pacman -Q -- dsearch-bin 2>/dev/null) || predecessor=
+        predecessor=${predecessor/ /-}
+    fi
     allowlist=" ${debug_predecessors[$package]:-} "
     while IFS= read -r line; do
         if [[ $line =~ $file_conflict ]]; then
@@ -396,19 +402,22 @@ record_foreign_conflicts() {
                 [[ ! ${desired_packages[$owner]+present} && ! ${local_packages[$owner]+present} ]]; then
                 candidates[$owner]=$path
             else
-                unrelated_file_conflict=true
+                unrelated_conflict=true
+            fi
+        elif [[ $line =~ $runtime_conflict ]]; then
+            left=${BASH_REMATCH[1]}
+            right=${BASH_REMATCH[2]}
+            if [[ -n $predecessor ]] &&
+                { [[ $left == "$package-"* && $right == "$predecessor" ]] ||
+                  [[ $right == "$package-"* && $left == "$predecessor" ]]; }; then
+                candidates[dsearch-bin]=''
+            else
+                unrelated_conflict=true
             fi
         fi
     done < "$log"
 
-    # Search is a standalone app. Its documented runtime rename can also be
-    # migrated, provided the old package was not requested in the manifest.
-    if [[ $package == dux-search-bin && ! ${desired_packages[dsearch-bin]+present} &&
-          ! ${local_packages[dsearch-bin]+present} ]] &&
-        grep -Eq 'dux-search-bin-[^ ]+ and dsearch-bin-[^ ]+ are in conflict \(dsearch\)' "$log"; then
-        candidates[dsearch-bin]=''
-    fi
-    if ! $unrelated_file_conflict; then
+    if ! $unrelated_conflict; then
         for blocker in "${!candidates[@]}"; do
             foreign_blockers["$package/$blocker"]=${candidates[$blocker]}
         done
@@ -454,6 +463,18 @@ remove_foreign_blockers() {
     fi
 }
 
+retry_foreign_conflicts() {
+    local package=$1
+    # A runtime conflict can hide a split debug package conflict on the next attempt.
+    while remove_foreign_blockers "$package"; do
+        if install_foreign_package "$package"; then
+            printf 'Resolved package conflicts for %s.\n' "$package"
+            return 0
+        fi
+    done
+    return 1
+}
+
 failed=0
 declare -A foreign_blockers=() removed_blockers=()
 retry_foreign=()
@@ -476,7 +497,7 @@ for package in "${foreign[@]}"; do
                 failed=1
             fi ;;
         *)
-            if ! install_foreign_package "$package"; then
+            if ! install_foreign_package "$package" && ! retry_foreign_conflicts "$package"; then
                 printf 'Deferring %s until the other package installs have run.\n' "$package" >&2
                 retry_foreign+=("$package")
             fi ;;
@@ -514,13 +535,7 @@ for entry in "${flatpak_updates[@]}"; do
 done
 
 for package in "${retry_foreign[@]}"; do
-    remove_foreign_blockers "$package" || true
-    if install_foreign_package "$package"; then continue; fi
-    # The runtime conflict can hide a separate split debug-package conflict.
-    # Each verified blocker may be removed at most once for this target.
-    while remove_foreign_blockers "$package"; do
-        if install_foreign_package "$package"; then continue 2; fi
-    done
+    if install_foreign_package "$package" || retry_foreign_conflicts "$package"; then continue; fi
     printf 'yay failed for %s after retry. See the build output above.\n' "$package" >&2
     failed_foreign+=("$package")
     failed=1
